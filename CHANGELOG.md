@@ -1,5 +1,12 @@
 # Changelog
 
+## Unveröffentlicht
+
+- Auswahl verschieben: Die Aktionsleiste über Bildern und Formeln hängt nicht mehr. Sie wird während des Ziehens ausgeblendet und erscheint nach dem Loslassen wieder.
+- **Schriften**: Eigene Schriftarten (.ttf/.otf) lassen sich unter Einstellungen → Schrift installieren und als Standardschrift für Textfelder wählen.
+- **Handschrift-Erkennung (OCR)** (optional, Einstellungen): erkennt Handschrift nach dem Speichern lokal mit `tesseract`. Nichts wird ins Netz geschickt. Erkennung ist eingeschränkt.
+- **KI-Zugriff per MCP**: Der Server `wellnotes-mcp` lässt KIs Hefte lesen und durchsuchen. Textfelder hinzufügen geht nur, wenn es unter Einstellungen erlaubt ist, und nie in Hefte, die gerade in WellNotes offen sind. Siehe [docs/mcp.md](docs/mcp.md).
+
 ## 0.5.0 – 2026-11-10
 
 - **Große PDFs** (z. B. 150 MB, 189 Seiten): Speichern dauert nur noch Sekunden statt rund anderthalb Minuten, und die Datei wird nicht mehr zweimal abgelegt. Unveränderte PDF-Seiten verweisen direkt auf das Original-PDF; nur Seiten mit Textfeldern bekommen eine eigene Vorlage.

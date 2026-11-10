@@ -19,6 +19,9 @@ DEFAULTS = {
     "library": "",
     "ai": {"provider": "anthropic", "base_url": "", "model": "", "images": True},
     "tools": {},  # per tool: list of three size presets
+    "fonts": {"text": "Sans"},  # font family for new text boxes
+    "ocr": {"enabled": False, "lang": "deu+eng"},  # local handwriting recognition (tesseract)
+    "mcp": {"write": False},  # may the MCP server add text boxes to notebooks that are not open
     "sync": {
         "provider": "none",  # none | nextcloud | gdrive | folder
         "auto": True,

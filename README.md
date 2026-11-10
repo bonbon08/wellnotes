@@ -82,6 +82,7 @@ git clone https://github.com/bonbon08/wellnotes.git && cd wellnotes
 - [Benutzerhandbuch](docs/benutzerhandbuch.md): Werkzeuge, Tastenkürzel, Import, Export, Synchronisation einrichten, Problemlösung
 - [Android-App](docs/android.md): Installation, Bedienung, Unterschiede zur Linux-Version
 - [Das `.goodnotes`-Format](docs/goodnotes-format.md): zurückentwickelte Spezifikation
+- [KI-Zugriff per MCP](docs/mcp.md): Hefte schreibgeschützt für KI-Assistenten (Claude Desktop, Claude Code) lesbar machen
 - [Entwicklung](docs/entwicklung.md): Architektur, Tests, Pakete bauen, Release
 
 ## Status und Grenzen

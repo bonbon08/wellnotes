@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gsk", "4.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
-from . import render, shapes  # noqa: E402
+from . import render, settings, shapes  # noqa: E402
 from .model import Image, Stroke, Text, bbox_union, clone_elements, dist_point_segment, point_in_polygon  # noqa: E402
 
 PAD = 40.0  # page units around/between pages
@@ -39,6 +39,7 @@ class Tools:
         self.eraser_size = 14.0
         self.eraser_precise = False
         self.text_size = 28.0
+        self.text_font = settings.get("fonts").get("text") or "Sans"
         self.text_color = (0.08, 0.08, 0.1, 1.0)
         self.text_on_lines = True
         self.finger_draw = False
@@ -142,6 +143,8 @@ class NotebookCanvas(Gtk.Widget):
         "changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "page-changed": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
         "selection-changed": (GObject.SignalFlags.RUN_FIRST, None, (bool,)),
+        # True while the selection is being moved or scaled, False when that ends.
+        "selection-drag": (GObject.SignalFlags.RUN_FIRST, None, (bool,)),
         "zoom-changed": (GObject.SignalFlags.RUN_FIRST, None, (float,)),
     }
 
@@ -925,6 +928,9 @@ class NotebookCanvas(Gtk.Widget):
                 self._make_selection_texture()
                 if hit == "scale":
                     self._sel_anchor = self._scale_anchor
+                # The action popover sits above the selection; hide it so it cannot
+                # take the pointer while the selection is dragged under it.
+                self.emit("selection-drag", True)
                 return
             self.clear_selection()
 
@@ -1023,6 +1029,7 @@ class NotebookCanvas(Gtk.Widget):
         elif mode in ("move", "scale"):
             self._finish_transform()
             self._sel_tex = None
+            self.emit("selection-drag", False)
         elif mode == "text":
             sx, sy = self._drag_start[0] + dx, self._drag_start[1] + dy
             self._start_text(sx, sy)
@@ -1035,6 +1042,8 @@ class NotebookCanvas(Gtk.Widget):
         if self._mode == "erase" and self._erased and self._token:
             self.doc.commit(self._token)
             self.emit("changed")
+        if self._mode in ("move", "scale"):
+            self.emit("selection-drag", False)
         self._mode = None
         self._stylus_active = False
         self._page = None
@@ -1350,20 +1359,20 @@ class NotebookCanvas(Gtk.Widget):
                 px = max(10, page.width - 30 - 300)
                 w = 300
             el_x, el_w = px, w
-            color, text = t.text_color, ""
+            color, text, font = t.text_color, "", t.text_font
         else:
             el_x, el_y, el_w, size, color, text = el.x, el.y, el.w, el.size, el.color, el.text
-            line_h = el.line_h
-        self.open_text_editor(page, el, el_x, el_y, el_w, size, color, text, line_h)
+            line_h, font = el.line_h, el.font
+        self.open_text_editor(page, el, el_x, el_y, el_w, size, color, text, line_h, font)
 
-    def open_text_editor(self, page, el, x, y, w, size, color, text, line_h=0.0):
+    def open_text_editor(self, page, el, x, y, w, size, color, text, line_h=0.0, font="Sans"):
         tv = Gtk.TextView()
         tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         tv.add_css_class("wn-text-editor")
         tv.get_buffer().set_text(text)
         tv.set_parent(self)
         self._text_editor = {"page": page, "el": el, "x": x, "y": y, "w": w, "size": size,
-                             "color": color, "view": tv, "css": None, "line_h": line_h}
+                             "color": color, "view": tv, "css": None, "line_h": line_h, "font": font}
         key = Gtk.EventControllerKey()
         key.connect("key-pressed", self._on_text_key)
         tv.add_controller(key)
@@ -1382,8 +1391,8 @@ class NotebookCanvas(Gtk.Widget):
         css = Gtk.CssProvider()
         r, g, b, a = te["color"]
         css.load_from_string(".wn-text-editor, .wn-text-editor text { background: rgba(255,255,255,0.0);"
-                             " font-family: Sans; font-size: %.2fpx; color: rgba(%d,%d,%d,%.2f); padding: 0; }"
-                             % (te["size"] * self.zoom, r * 255, g * 255, b * 255, a))
+                             " font-family: \"%s\"; font-size: %.2fpx; color: rgba(%d,%d,%d,%.2f); padding: 0; }"
+                             % (te["font"], te["size"] * self.zoom, r * 255, g * 255, b * 255, a))
         ctx = te["view"].get_style_context()
         if te["css"]:
             ctx.remove_provider(te["css"])
@@ -1393,7 +1402,7 @@ class NotebookCanvas(Gtk.Widget):
         if te.get("line_h"):
             # Match the ruled lines while typing: fixed pitch, baseline just above each line.
             tv = te["view"]
-            fd = Pango.FontDescription.from_string("Sans")
+            fd = Pango.FontDescription.from_string(te["font"])
             fd.set_absolute_size(te["size"] * self.zoom * Pango.SCALE)
             m = tv.get_pango_context().get_metrics(fd, None)
             asc = m.get_ascent() / Pango.SCALE
@@ -1446,7 +1455,7 @@ class NotebookCanvas(Gtk.Widget):
         page, el = te["page"], te["el"]
         if el is None and text:
             self.add_elements(page, [Text(text, te["x"], te["y"], te["w"], te["size"], te["color"],
-                                          line_h=te.get("line_h", 0.0))])
+                                          font=te["font"], line_h=te.get("line_h", 0.0))])
         elif el is not None:
             if not text:
                 self.replace_elements(page, {el.id: None})

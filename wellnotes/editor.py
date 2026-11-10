@@ -9,7 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import fileformat, render  # noqa: E402
+from . import fileformat, ocr, render  # noqa: E402
 from .canvas import NotebookCanvas  # noqa: E402
 from .dialogs import FormulaDialog, PaperDialog  # noqa: E402
 from . import settings  # noqa: E402
@@ -209,6 +209,7 @@ class Editor(Adw.Bin):
         self.canvas.connect("changed", self._on_changed)
         self.canvas.connect("page-changed", self._on_page_changed)
         self.canvas.connect("selection-changed", self._on_selection_changed)
+        self.canvas.connect("selection-drag", self._on_selection_drag)
 
         view = Adw.ToolbarView()
         self.header = self._build_header()
@@ -648,8 +649,10 @@ class Editor(Adw.Bin):
             self._saving = False
             if err:
                 self.toast("Speichern fehlgeschlagen: %s" % err)
-            elif counter == self._change_counter:
-                self.doc.dirty = False
+            else:
+                self._after_save(snap)
+                if counter == self._change_counter:
+                    self.doc.dirty = False
             return False
 
         self._saving = True
@@ -663,6 +666,11 @@ class Editor(Adw.Bin):
             self._saving = False
         else:
             threading.Thread(target=work, daemon=True).start()
+
+    def _after_save(self, snap):
+        ocr_cfg = settings.get("ocr")
+        if ocr_cfg.get("enabled"):
+            ocr.schedule(snap, ocr_cfg.get("lang") or ocr.DEFAULT_LANG)
 
     def close(self):
         if self._closed:
@@ -764,8 +772,14 @@ class Editor(Adw.Bin):
         else:
             self.sel_popover.popdown()
 
+    def _on_selection_drag(self, canvas, dragging):
+        if dragging:
+            self.sel_popover.popdown()
+        elif canvas.selection:
+            GLib.idle_add(self._place_sel_popover)
+
     def _place_sel_popover(self):
-        if not self.canvas.selection:
+        if not self.canvas.selection or self.canvas._mode in ("move", "scale"):
             self.sel_popover.popdown()
             return False
         self.formula_btn.set_visible(self._selected_formula() is not None)

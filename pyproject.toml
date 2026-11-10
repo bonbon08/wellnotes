@@ -27,6 +27,12 @@ Issues = "https://github.com/bonbon08/wellnotes/issues"
 [project.gui-scripts]
 wellnotes = "wellnotes.app:main"
 
+[project.scripts]
+wellnotes-mcp = "wellnotes.mcp_server:main"
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.2,<2"]
+
 [tool.setuptools]
 packages = ["wellnotes"]
 
