@@ -75,29 +75,35 @@ class Stroke:
 
 
 class Image:
+    """A picture.  Formulas are images too: ``tex`` keeps their LaTeX source so they can be edited."""
+
     kind = "image"
 
-    def __init__(self, att, x, y, w, h, eid=None):
+    def __init__(self, att, x, y, w, h, eid=None, tex=None):
         self.id = eid or new_id()
         self.att = att
         self.x, self.y, self.w, self.h = x, y, w, h
+        self.tex = tex
 
     def bbox(self):
         return (self.x, self.y, self.x + self.w, self.y + self.h)
 
     def transformed(self, fn, scale=1.0):
         x, y = fn(self.x, self.y)
-        return Image(self.att, x, y, self.w * scale, self.h * scale)
+        return Image(self.att, x, y, self.w * scale, self.h * scale, tex=self.tex)
 
     def recolored(self, color):
         return self
 
     def to_json(self):
-        return {"kind": "image", "id": self.id, "att": self.att, "x": self.x, "y": self.y, "w": self.w, "h": self.h}
+        d = {"kind": "image", "id": self.id, "att": self.att, "x": self.x, "y": self.y, "w": self.w, "h": self.h}
+        if self.tex:
+            d["tex"] = self.tex
+        return d
 
     @classmethod
     def from_json(cls, d):
-        return cls(d["att"], d["x"], d["y"], d["w"], d["h"], d.get("id"))
+        return cls(d["att"], d["x"], d["y"], d["w"], d["h"], d.get("id"), d.get("tex"))
 
 
 class Text:

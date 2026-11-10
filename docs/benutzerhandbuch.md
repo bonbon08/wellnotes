@@ -148,6 +148,23 @@ Große Importe laufen im Hintergrund. Ein Balken oben zeigt den Fortschritt, dor
   - Dazu die Umgebungen `pmatrix`, `bmatrix`, `vmatrix`, `matrix`, `cases` und `aligned`/`align`/`gather`.
   - Voraussetzung ist Matplotlib (`python-matplotlib`). Fehlt es, oder ist eine Formel nicht darstellbar, erscheint der Quelltext kursiv.
 
+## Formeln auf die Seite setzen
+
+- **∑-Knopf** in der Werkzeugleiste, Menü ☰ → *Formel einfügen…* oder **Strg+M**.
+- Im Dialog die Formel in LaTeX eingeben, die Vorschau zeigt das Ergebnis. Die Schaltflächen fügen häufige Bausteine ein (Bruch, Wurzel, Summe, Integral, Vektor …).
+- Die Formel wird als Bild in die Mitte der sichtbaren Seite gesetzt. Sie lässt sich verschieben und skalieren wie ein Bild.
+- Zum Ändern die Formel auswählen; im Auswahl-Menü erscheint **∑ bearbeiten**.
+- Voraussetzung ist Matplotlib (`python-matplotlib`).
+
+## Lernzettel mit KI erstellen
+
+Aus einem Notizbuch wird ein Lernzettel (Überschriften, Stichpunkte, LaTeX-Formeln) als neues Notizbuch.
+
+- Bibliothek: Rechtsklick auf das Heft → *Lernzettel mit KI erstellen…* · Im Heft: Menü ☰ → *Lernzettel mit KI erstellen…*
+- Beim ersten Mal den **Anthropic-API-Schlüssel** eingeben. Er wird im Schlüsselbund gespeichert. Alternativ die Umgebungsvariable `ANTHROPIC_API_KEY` setzen.
+- **Was gesendet wird:** Text aus PDFs und Textfeldern, dazu handgeschriebene Seiten als Bild (abschaltbar, dann werden Handschriftseiten nicht gelesen). Höchstens 60 Seiten. Die Inhalte gehen an die Anthropic-API (`api.anthropic.com`).
+- Die Erstellung läuft im Hintergrund und kann einige Minuten dauern. Das Ergebnis öffnet sich danach als „Lernzettel – Name“.
+
 Auch eine einzelne `.md`-Datei aus einem Vault findet ihre Bilder und Einbettungen, denn WellNotes erkennt den Vault am Ordner `.obsidian`.
 
 ## Exportieren
@@ -233,6 +250,7 @@ Passwörter und Tokens liegen im System-Schlüsselbund (libsecret, z. B. GNOME K
 | Strg+X / C / V / D | Ausschneiden, Kopieren, Einfügen, Duplizieren |
 | Entf, Rücktaste | Auswahl löschen |
 | Strg+Umschalt+N | Neue Seite |
+| Strg+M | Formel einfügen |
 | Bild auf / Bild ab | Vorherige / nächste Seite |
 | Strg+Plus / Strg+Minus / Strg+0 | Zoom / an Breite anpassen |
 | Strg+S | Sofort speichern |

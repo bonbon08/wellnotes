@@ -72,6 +72,12 @@ def from_goodnotes(g):
     return doc
 
 
+def _is_plain_pdf_page(page):
+    """A PDF page without text boxes: its background is exactly the original PDF page."""
+    bg = page.background
+    return bg.kind == "pdf" and bool(bg.att) and not any(e.kind == "text" for e in page.elements)
+
+
 def _template_key(page):
     texts = tuple((t.text, t.x, t.y, t.w, t.size, tuple(t.color), t.font) for t in page.elements if t.kind == "text")
     bg = page.background
@@ -94,12 +100,18 @@ def save(doc, path, res=None):
     gn_atts = dict(atts)
     gn_pages = []
     for p in doc.pages:
-        key = _template_key(p)
-        if key not in doc._gn_templates:
-            doc._gn_templates[key] = (_att_id(key), page_template_pdf(p, res))
-        tid, data = doc._gn_templates[key]
-        gn_atts[tid] = data
         els = []
+        if _is_plain_pdf_page(p):
+            # Untouched PDF page: point GoodNotes at the original PDF instead of
+            # re-drawing every page into its own template (slow and roughly doubles the size).
+            tid, tpage = p.background.att, p.background.index + 1
+        else:
+            key = _template_key(p)
+            if key not in doc._gn_templates:
+                doc._gn_templates[key] = (_att_id(key), page_template_pdf(p, res))
+            tid, data = doc._gn_templates[key]
+            gn_atts[tid] = data
+            tpage = 1
         for e in p.elements:
             if e.kind == "stroke":
                 color = tuple(e.color)
@@ -112,7 +124,7 @@ def save(doc, path, res=None):
                 els.append({"kind": "stroke", "points": e.points, "width": width, "color": color})
             elif e.kind == "image":
                 els.append({"kind": "image", "att": e.att, "x": e.x, "y": e.y, "w": e.w, "h": e.h})
-        gn_pages.append({"width": p.width, "height": p.height, "template_att": tid, "template_page": 1,
+        gn_pages.append({"width": p.width, "height": p.height, "template_att": tid, "template_page": tpage,
                          "paper": p.background.color + (1,), "elements": els})
 
     thumb = thumbnail_jpeg(doc.pages[0], res) if doc.pages else None
@@ -125,7 +137,7 @@ def save(doc, path, res=None):
             written = set(z.namelist())
             for k, v in atts.items():
                 if "attachments/" + k not in written:
-                    z.writestr("attachments/" + k, v)
+                    z.writestr("attachments/" + k, v, compress_type=zipfile.ZIP_STORED)
             meta = doc.to_json()
             meta["gn_signature"] = hashlib.sha1(events).hexdigest()
             meta["attachments"] = sorted(atts)

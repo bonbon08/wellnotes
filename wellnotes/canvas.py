@@ -15,7 +15,7 @@ gi.require_version("Gsk", "4.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 from . import render, shapes  # noqa: E402
-from .model import Stroke, Text, bbox_union, clone_elements, dist_point_segment, point_in_polygon  # noqa: E402
+from .model import Image, Stroke, Text, bbox_union, clone_elements, dist_point_segment, point_in_polygon  # noqa: E402
 
 PAD = 40.0  # page units around/between pages
 MAX_CACHE_PIXELS = 10_000_000
@@ -1301,6 +1301,18 @@ class NotebookCanvas(Gtk.Widget):
         self.add_elements(page, [im])
         self.select(page, {im.id})
         return True
+
+    def insert_formula(self, att, tex, w, h, page=None):
+        """Place a rendered formula (image with its LaTeX source) at the centre of the visible page."""
+        page = page or self.doc.pages[self.current_page]
+        i = self.page_index(page)
+        _, cx, cy = self.to_page(self.get_width() / 2, self.get_height() / 2, index=i)
+        cx = min(max(cx, w / 2), max(w / 2, page.width - w / 2))
+        cy = min(max(cy, h / 2), max(h / 2, page.height - h / 2))
+        im = Image(att, cx - w / 2, cy - h / 2, w, h, tex=tex)
+        self.add_elements(page, [im])
+        self.select(page, {im.id})
+        return im
 
     # ------------------------------------------------------------------
     # text boxes

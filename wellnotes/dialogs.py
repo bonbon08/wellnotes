@@ -4,7 +4,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from . import render  # noqa: E402
 from .model import COVER_COLORS, PAGE_SIZES, PAPER_COLORS, Background, Document, Page  # noqa: E402
@@ -167,3 +167,145 @@ class PaperDialog(Adw.Dialog):
         box.append(buttons)
         tv.set_content(box)
         self.set_child(tv)
+
+
+FORMULA_SNIPPETS = [(r"\frac{a}{b}", "Bruch"), (r"\sqrt{x}", "Wurzel"), (r"x^{2}", "Hochzahl"),
+                    (r"x_{i}", "Index"), (r"\sum_{i=1}^{n}", "Summe"), (r"\int_{a}^{b}", "Integral"),
+                    (r"\vec{v}", "Vektor"), (r"\cdot", "Punkt"), (r"\Delta", "Delta"), (r"\omega", "omega"),
+                    (r"\mu", "mu"), (r"\varepsilon", "epsilon"), (r"\approx", "ungefähr"), (r"\leq", "kleiner gleich")]
+PREVIEW_SIZE = 24.0  # preview font size in canvas units
+FORMULA_HELP = "LaTeX-Schreibweise, z. B. \\vec{F} = m \\cdot \\vec{a}  ·  Zeilenumbruch mit \\\\"
+
+
+class FormulaDialog(Adw.Dialog):
+    """Type a LaTeX formula with a live preview; ``on_apply(tex)`` receives the source."""
+
+    def __init__(self, tex, on_apply, title="Formel einfügen", button="Einfügen"):
+        super().__init__(title=title, content_width=520, content_height=600)
+        self.on_apply = on_apply
+        self._timer = 0
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar()
+        self.apply_btn = Gtk.Button(label=button, css_classes=["suggested-action"])
+        self.apply_btn.connect("clicked", self._apply)
+        hb.pack_end(self.apply_btn)
+        tv.add_top_bar(hb)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12, margin_bottom=18,
+                      margin_start=18, margin_end=18)
+        self.buffer = Gtk.TextBuffer()
+        self.buffer.set_text(tex or "")
+        self.buffer.connect("changed", self._on_changed)
+        view = Gtk.TextView(buffer=self.buffer, wrap_mode=Gtk.WrapMode.WORD_CHAR, css_classes=["monospace"],
+                            top_margin=6, bottom_margin=6, left_margin=8, right_margin=8)
+        scroll = Gtk.ScrolledWindow(child=view, min_content_height=90, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.add_css_class("card")
+        box.append(scroll)
+        box.append(Gtk.Label(label=FORMULA_HELP, css_classes=["dim-label", "caption"], halign=Gtk.Align.START,
+                             wrap=True, xalign=0))
+        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=7, column_spacing=4,
+                           row_spacing=4, homogeneous=False)
+        for snippet, label in FORMULA_SNIPPETS:
+            b = Gtk.Button(label=label, tooltip_text=snippet, css_classes=["flat", "wn-small"])
+            b.connect("clicked", lambda b, t=snippet: self.buffer.insert_at_cursor(t, -1))
+            flow.append(b)
+        box.append(flow)
+        preview_frame = Gtk.Frame()
+        self.preview_box = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, margin_top=12,
+                                   margin_bottom=12, margin_start=12, margin_end=12)
+        self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=False)
+        self.preview_box.append(self.picture)
+        self.error = Gtk.Label(css_classes=["error"], visible=False)
+        self.preview_box.append(self.error)
+        preview_frame.set_child(self.preview_box)
+        pv = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, vexpand=True)
+        pv.append(Gtk.Label(label="Vorschau", css_classes=["heading"], halign=Gtk.Align.START))
+        pv.append(preview_frame)
+        box.append(pv)
+        tv.set_content(box)
+        self.set_child(tv)
+        self._render()
+        view.grab_focus()
+
+    def tex(self):
+        start, end = self.buffer.get_bounds()
+        return self.buffer.get_text(start, end, False).strip()
+
+    def _on_changed(self, *a):
+        if self._timer:
+            GLib.source_remove(self._timer)
+        self._timer = GLib.timeout_add(250, self._render_later)
+
+    def _render_later(self):
+        self._timer = 0
+        self._render()
+        return False
+
+    def _render(self):
+        from . import mathrender
+        tex = self.tex()
+        self.apply_btn.set_sensitive(bool(tex))
+        if not tex:
+            self.picture.set_paintable(None)
+            self.error.set_label("Bitte eine Formel eingeben")
+            self.error.set_visible(True)
+            return
+        try:
+            data, _, _ = mathrender.png(tex, size=PREVIEW_SIZE, scale=2.0)
+            self.picture.set_paintable(Gdk.Texture.new_from_bytes(GLib.Bytes.new(data)))
+            self.error.set_visible(False)
+        except Exception as e:  # matplotlib missing or the formula is unusable
+            self.picture.set_paintable(None)
+            self.error.set_label("Vorschau nicht möglich: %s" % e)
+            self.error.set_visible(True)
+
+    def _apply(self, *a):
+        tex = self.tex()
+        if tex:
+            self.on_apply(tex)
+            self.close()
+
+
+class StudySheetDialog(Adw.Dialog):
+    """Asks for the API key (if none is stored) and what to send; ``on_start(key, images)`` runs the job."""
+
+    def __init__(self, title, has_key, on_start):
+        super().__init__(title="Lernzettel mit KI", content_width=460)
+        self.on_start = on_start
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        page = Adw.PreferencesPage()
+        info = Adw.PreferencesGroup(
+            description="„%s“ wird an die Anthropic-API (api.anthropic.com) gesendet, damit daraus ein "
+                        "Lernzettel mit Überschriften und Formeln entsteht. Der Lernzettel wird als neues "
+                        "Notizbuch angelegt." % title)
+        page.add(info)
+        keys = Adw.PreferencesGroup(title="Zugang")
+        self.key_row = Adw.PasswordEntryRow(title="Anthropic-API-Schlüssel",
+                                            show_apply_button=False)
+        self.key_row.set_visible(not has_key)
+        keys.add(self.key_row)
+        if has_key:
+            keys.add(Adw.ActionRow(title="API-Schlüssel", subtitle="Gespeichert – wird verwendet"))
+        page.add(keys)
+        opts = Adw.PreferencesGroup(title="Inhalt")
+        self.images = Adw.SwitchRow(title="Handschrift als Bild senden",
+                                    subtitle="Nötig, damit handgeschriebene Seiten gelesen werden. "
+                                             "Verursacht mehr Kosten.", active=True)
+        opts.add(self.images)
+        page.add(opts)
+        tv.set_content(page)
+        go = Gtk.Button(label="Lernzettel erstellen", css_classes=["suggested-action", "pill"],
+                        halign=Gtk.Align.CENTER, margin_top=12, margin_bottom=12)
+        go.connect("clicked", self._start)
+        page.add(self._wrap(go))
+        self.set_child(tv)
+
+    def _wrap(self, widget):
+        group = Adw.PreferencesGroup()
+        group.add(widget)
+        return group
+
+    def _start(self, *a):
+        key = self.key_row.get_text().strip() if self.key_row.get_visible() else None
+        self.close()
+        self.on_start(key or None, self.images.get_active())

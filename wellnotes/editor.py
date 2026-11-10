@@ -11,9 +11,9 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from . import fileformat, render  # noqa: E402
 from .canvas import NotebookCanvas  # noqa: E402
-from .dialogs import PaperDialog  # noqa: E402
+from .dialogs import FormulaDialog, PaperDialog  # noqa: E402
 from . import settings  # noqa: E402
-from .model import Document, Page  # noqa: E402
+from .model import Document, Image, Page  # noqa: E402
 
 PEN_COLORS = [(0.08, 0.08, 0.1, 1), (0.13, 0.36, 0.86, 1), (0.85, 0.18, 0.18, 1), (0.1, 0.6, 0.3, 1),
               (0.55, 0.25, 0.75, 1)]
@@ -184,6 +184,9 @@ class SizeControl(Gtk.Box):
         settings.save()
 
 
+FORMULA_SIZE = 28.0  # canvas units, like the default text size
+
+
 class Editor(Adw.Bin):
     """One open notebook; lives in a tab of the workspace."""
 
@@ -276,6 +279,7 @@ class Editor(Adw.Bin):
         sec.append("PDF einfügen…", "ed.insert-pdf")
         sec.append("Markdown einfügen…", "ed.insert-markdown")
         sec.append("Bild einfügen…", "ed.insert-image")
+        sec.append("Formel einfügen…", "ed.insert-formula")
         menu.append_section(None, sec)
         sec = Gio.Menu()
         sec.append("Geteilte Ansicht", "ed.split")
@@ -288,6 +292,7 @@ class Editor(Adw.Bin):
         sec = Gio.Menu()
         sec.append("Als PDF exportieren…", "ed.export-pdf")
         sec.append("Als .goodnotes exportieren…", "ed.export-goodnotes")
+        sec.append("Lernzettel mit KI erstellen…", "ed.study-sheet")
         menu.append_section(None, sec)
         more = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menü")
         hb.pack_end(more)
@@ -348,6 +353,8 @@ class Editor(Adw.Bin):
             self.tool_buttons[name] = b
         bar.append(Gtk.Button(icon_name="wn-image-symbolic", tooltip_text="Bild einfügen",
                               css_classes=["flat", "wn-tool"], action_name="ed.insert-image"))
+        bar.append(Gtk.Button(label="∑", tooltip_text="Formel einfügen (Strg+M)",
+                              css_classes=["flat", "wn-tool"], action_name="ed.insert-formula"))
         bar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=6, margin_end=6))
         self.options = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hhomogeneous=False,
                                  interpolate_size=True)
@@ -464,6 +471,9 @@ class Editor(Adw.Bin):
                                   ("user-trash-symbolic", "Löschen", "ed.delete")]:
             box.append(Gtk.Button(icon_name=icon, tooltip_text=tip, action_name=action, css_classes=["flat"]))
         box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4))
+        self.formula_btn = Gtk.Button(label="∑ bearbeiten", tooltip_text="Formel bearbeiten",
+                                      action_name="ed.edit-formula", css_classes=["flat"], visible=False)
+        box.append(self.formula_btn)
         for c in PEN_COLORS:
             s = Gtk.Button(css_classes=["flat", "wn-swatch"], tooltip_text="Farbe ändern")
             da = Gtk.DrawingArea(content_width=20, content_height=20)
@@ -509,8 +519,11 @@ class Editor(Adw.Bin):
         add("insert-markdown", lambda: self._pick_file("Markdown einfügen", ["text/markdown", "text/x-markdown",
                                                                               "text/plain"], self._insert_markdown))
         add("insert-image", lambda: self._pick_file("Bild einfügen", ["image/*"], self._insert_image))
+        add("insert-formula", self.insert_formula)
+        add("edit-formula", self.edit_formula)
         add("export-pdf", self.export_pdf)
         add("export-goodnotes", self.export_goodnotes)
+        add("study-sheet", self.study_sheet)
         add("rename", self.rename)
         add("zoom-fit", self.canvas.zoom_fit)
         add("zoom-in", lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25))
@@ -546,6 +559,7 @@ class Editor(Adw.Bin):
                               ("Page_Up", "prev-page"), ("<Control>s", "save"), ("<Control>e", "export-pdf"),
                               ("F11", "fullscreen"), ("<Alt>Left", "back"), ("<Control>t", "new-tab"),
                               ("<Control>w", "close-tab"), ("<Control>backslash", "split"),
+                              ("<Control>m", "insert-formula"),
                               ("p", "tool-pen"), ("h", "tool-highlighter"), ("e", "tool-eraser"),
                               ("s", "tool-shape"), ("l", "tool-lasso"), ("t", "tool-text")]:
             sc.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string(accel),
@@ -754,6 +768,7 @@ class Editor(Adw.Bin):
         if not self.canvas.selection:
             self.sel_popover.popdown()
             return False
+        self.formula_btn.set_visible(self._selected_formula() is not None)
         x0, y0, x1, y1 = self.canvas._selection_screen_box()
         r = Gdk.Rectangle()
         r.x, r.y = int((x0 + x1) / 2), int(max(0, y0 - 8))
@@ -986,6 +1001,44 @@ class Editor(Adw.Bin):
         page = self.canvas.selection["page"] if self.canvas.selection else None
         if page:
             self.canvas.select(page, self.canvas.selection["ids"])
+
+    # ------------------------------------------------------------------
+    # formulas (LaTeX rendered to an image that remembers its source)
+
+    def _selected_formula(self):
+        els = self.canvas.selected_elements()
+        if len(els) == 1 and els[0].kind == "image" and els[0].tex:
+            return els[0]
+        return None
+
+    def insert_formula(self):
+        FormulaDialog("", lambda tex: self._place_formula(tex)).present(self.window)
+
+    def edit_formula(self):
+        el = self._selected_formula()
+        if el:
+            FormulaDialog(el.tex, lambda tex: self._place_formula(tex, el), title="Formel bearbeiten",
+                          button="Übernehmen").present(self.window)
+
+    def _place_formula(self, tex, existing=None):
+        from . import mathrender
+        try:
+            data, w, h = mathrender.png(tex, FORMULA_SIZE)
+        except Exception as e:
+            self.toast("Formel konnte nicht gesetzt werden: %s" % e)
+            return
+        att = self.doc.add_attachment(data)
+        if existing is None:
+            self.canvas.insert_formula(att, tex, w, h)
+            return
+        page = self.canvas.selection["page"]
+        new = Image(att, existing.x, existing.y, existing.w, existing.w * h / w, eid=existing.id, tex=tex)
+        self.canvas.replace_elements(page, {existing.id: new})
+        self.canvas.select(page, {new.id})
+
+    def study_sheet(self):
+        self.save()
+        self.window.library.study_sheet(self.doc.path)
 
     def export_pdf(self):
         dlg = Gtk.FileDialog(title="Als PDF exportieren", initial_name=self.doc.title + ".pdf")

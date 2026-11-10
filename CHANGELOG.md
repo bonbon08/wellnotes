@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 – 2026-11-10
+
+- **Große PDFs** (z. B. 150 MB, 189 Seiten): Speichern dauert nur noch Sekunden statt rund anderthalb Minuten, und die Datei wird nicht mehr zweimal abgelegt. Unveränderte PDF-Seiten verweisen direkt auf das Original-PDF; nur Seiten mit Textfeldern bekommen eine eigene Vorlage.
+- **Import im Hintergrund**: PDFs und Bilder, die per Importieren, Drag & Drop oder aus dem Dateimanager kommen, werden in einem Hintergrund-Thread mit Fortschrittsbanner importiert. Die Oberfläche hängt dabei nicht mehr.
+- **Formeln**: ∑-Knopf, Menü oder Strg+M öffnet einen LaTeX-Dialog mit Live-Vorschau und Schaltflächen für häufige Bausteine (Brüche, Wurzeln, Summen, Integrale, Vektoren, …). Die Formel wird als Bild auf die Seite gesetzt, bleibt verschieb- und skalierbar und lässt sich über das Auswahl-Menü („∑ bearbeiten“) wieder ändern.
+- **Lernzettel mit KI** (optional): Kontextmenü in der Bibliothek oder Menü ☰ im Heft. Text aus PDFs und Textfeldern sowie handgeschriebene Seiten (als Bild) werden über die Anthropic-API zu einem Lernzettel mit Überschriften und LaTeX-Formeln verarbeitet und als neues Notizbuch angelegt. Dafür wird ein API-Schlüssel benötigt; er wird im Schlüsselbund gespeichert. Der Inhalt wird dabei an Anthropic gesendet.
+- GoodNotes-Export: Anhänge werden unkomprimiert abgelegt (PDFs und Bilder sind ohnehin komprimiert), das spart Zeit beim Speichern.
+
 ## 0.4.1 – 2026-10-29
 
 - Linux: **Tabs** – mehrere Hefte gleichzeitig offen; „Zurück“ führt zur Bibliothek, ohne Hefte zu schließen

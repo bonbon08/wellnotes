@@ -26,10 +26,11 @@
 - **Notizbücher.** Endlos scrollbare Seiten, Seitenübersicht, Vollbildmodus, Papiervorlagen (blanko, liniert, kariert, gepunktet), Umschläge, Ordner, Suche, Undo/Redo, Autosave
 - **`.goodnotes` lesen und schreiben.** Das Containerformat von GoodNotes 6 wurde zurückentwickelt ([Spezifikation](docs/goodnotes-format.md)).
 - **Importieren.**
-  - PDF, Bilder
+  - PDF, Bilder (große PDFs im Hintergrund)
   - Markdown: wird schön gesetzt, **inklusive LaTeX-Formeln** (auch Matrizen), und lässt sich mit dem Stift beschreiben
   - **Obsidian-Vaults** mit Wikilinks, Bildern, Einbettungen und Callouts
   - Logseq-/Joplin-Ordner, **Notion**-ZIP-Exporte
+- **Formeln und Lernzettel.** LaTeX-Formeln direkt auf die Seite setzen (∑, Strg+M). Optional erstellt eine KI aus einem Heft einen Lernzettel ([Anleitung](docs/benutzerhandbuch.md))
 - **Synchronisieren.** Mit **Nextcloud/WebDAV**, **Google Drive** oder einem beliebigen Ordner, in beide Richtungen und mit Konfliktkopien
 - **Exportieren.** Als Vektor-PDF oder `.goodnotes`
 - **Android-App.** Dieselben Notizbücher auf dem Android-Tablet: Stift mit Druck, alle Werkzeuge, Markdown/LaTeX-Import und Nextcloud-Sync mit der Linux-App ([mehr](docs/android.md))
