@@ -96,6 +96,13 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.nc_pass.connect("apply", lambda r: self._store_nc_password())
         self.nc_group.add(self.nc_pass)
         self._entry(self.nc_group, "Ordner in der Nextcloud", "nextcloud_folder")
+        self.insecure_row = Adw.SwitchRow(
+            title="Unsichere Verbindung erlauben",
+            subtitle="Zertifikatsfehler ignorieren, z. B. bei einem abgelaufenen oder selbstsignierten "
+                     "Zertifikat. Die Verbindung ist dann nicht gegen Mitlesen oder Manipulation geschützt.",
+            active=bool(self.cfg.get("nextcloud_insecure")))
+        self.insecure_row.connect("notify::active", lambda r, *a: self._put("nextcloud_insecure", r.get_active()))
+        self.nc_group.add(self.insecure_row)
         page.add(self.nc_group)
 
         # Google Drive

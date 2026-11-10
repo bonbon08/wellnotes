@@ -8,6 +8,7 @@
 - **Lernzettel mit KI** (optional): Kontextmenü in der Bibliothek oder Menü ☰ im Heft. Text aus PDFs und Textfeldern sowie handgeschriebene Seiten (als Bild) werden über die Anthropic-API zu einem Lernzettel mit Überschriften und LaTeX-Formeln verarbeitet und als neues Notizbuch angelegt. Dafür wird ein API-Schlüssel benötigt; er wird im Schlüsselbund gespeichert. Der Inhalt wird dabei an Anthropic gesendet.
 - Text: Klickt man in eine Zeile mit bereits geschriebenem Text rechts davon, beginnt ein neues Textfeld an dieser Stelle. Nur ein Klick direkt am Ende oder auf dem Text öffnet das bestehende Textfeld.
 - KI-Lernzettel mit drei Anbietern: **Anthropic (Claude)**, **OpenAI-kompatibel** (OpenAI, Mistral, LM Studio, llama.cpp-Server … mit Server-Adresse) und **Ollama** (lokal, ohne Schlüssel).
+- Nextcloud: Neuer Schalter „Unsichere Verbindung erlauben“ für Server mit abgelaufenem oder selbstsigniertem Zertifikat (sonst bricht der Sync mit SSL-Fehler ab)
 - GoodNotes-Export: Anhänge werden unkomprimiert abgelegt (PDFs und Bilder sind ohnehin komprimiert), das spart Zeit beim Speichern.
 
 ## 0.4.1 – 2026-10-29

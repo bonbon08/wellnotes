@@ -26,6 +26,7 @@ DEFAULTS = {
         "nextcloud_server": "",
         "nextcloud_user": "",
         "nextcloud_folder": "WellNotes",
+        "nextcloud_insecure": False,  # accept certificates that fail the check
         "gdrive_auth": "goa",  # goa | oauth
         "gdrive_client_id": "",
         "gdrive_folder": "WellNotes",

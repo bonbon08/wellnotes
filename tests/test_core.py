@@ -279,5 +279,55 @@ class StudySheetTest(unittest.TestCase):
         self.assertGreaterEqual(len(sheet.pages), 1)
 
 
+class NextcloudTlsTest(unittest.TestCase):
+    """A Nextcloud server with a self-signed certificate: refused by default, allowed with the switch."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import ssl
+        import subprocess
+        import threading
+        cls.dir = tempfile.mkdtemp(prefix="wn-tls-")
+        cert, key = os.path.join(cls.dir, "c.pem"), os.path.join(cls.dir, "k.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+                        "-keyout", key, "-out", cert], check=True, capture_output=True)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_PROPFIND(self):
+                body = (b'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"></d:multistatus>')
+                self.send_response(207)
+                self.send_header("Content-Type", "application/xml")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        cls.srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+        cls.srv.socket = ctx.wrap_socket(cls.srv.socket, server_side=True)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.url = "https://127.0.0.1:%d" % cls.srv.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def test_self_signed_refused_by_default(self):
+        from wellnotes import sync
+        backend = sync.WebDavBackend(self.url, "u", "p", "WellNotes")
+        with self.assertRaises(sync.SyncError) as cm:
+            backend.list()
+        self.assertIn("Verbindung fehlgeschlagen", str(cm.exception))
+
+    def test_self_signed_accepted_with_switch(self):
+        from wellnotes import sync
+        backend = sync.WebDavBackend(self.url, "u", "p", "WellNotes", insecure=True)
+        self.assertEqual(backend.list(), {})
+
+
 if __name__ == "__main__":
     unittest.main()

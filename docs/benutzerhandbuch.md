@@ -201,6 +201,7 @@ Synchronisiert werden alle Notizbücher und Ordner der Bibliothek, in beide Rich
    - **Benutzername**
    - **App-Passwort**: eintragen und mit ✓ bestätigen
 3. **Ordner in der Nextcloud**: Vorgabe ist `WellNotes`. Unterordner wie `Notizen/WellNotes` sind möglich, fehlende Ordner werden angelegt.
+4. **Unsichere Verbindung erlauben** (nur bei Bedarf): Ist das Zertifikat des Servers abgelaufen oder selbstsigniert, bricht die Verbindung mit einem SSL-Fehler ab. Mit diesem Schalter wird der Fehler ignoriert. Dann ist die Verbindung nicht gegen Mitlesen oder Manipulation geschützt. Besser ist es, das Zertifikat am Server zu erneuern.
 
 Für andere WebDAV-Server die vollständige WebDAV-URL als Server eintragen, z. B. `https://dav.example.org/remote.php/webdav`.
 
