@@ -1,9 +1,15 @@
-"""AI study sheets (Lernzettel): a notebook is condensed into Markdown by the Anthropic Messages API.
+"""AI study sheets (Lernzettel): a notebook is condensed into Markdown by a language model.
 
-Text is taken from PDF pages and text boxes.  Handwritten pages (or pages without
-any text) are sent as images so the model can read them.  The API key comes from
-the ``ANTHROPIC_API_KEY`` environment variable or the system keyring.  Nothing is
-sent without the user starting it.
+Three providers are supported:
+
+- ``anthropic``: the Anthropic Messages API (Claude), needs an API key.
+- ``openai``: any OpenAI-compatible Chat Completions endpoint (OpenAI, Mistral, LM Studio,
+  llama.cpp server, …), needs a base URL and usually a key.
+- ``ollama``: a local Ollama server (OpenAI-compatible endpoint), no key needed.
+
+Text is taken from PDF pages and text boxes.  Handwritten pages (or pages without any
+text) are sent as images so the model can read them.  Nothing is sent unless the user
+starts it.
 """
 
 import base64
@@ -11,18 +17,26 @@ import json
 import os
 import urllib.error
 import urllib.request
+from dataclasses import asdict, dataclass
 
 from . import render, settings
 
 SERVICE = "wellnotes"
-ACCOUNT = "anthropic-api-key"
-API_URL = "https://api.anthropic.com/v1/messages"
-API_VERSION = "2023-06-01"
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-5"  # kept for compatibility; the active model comes from Config
 MAX_PAGES = 60
 IMAGE_WIDTH = 1000  # px; handwriting needs more resolution than a thumbnail
 MIN_TEXT = 40  # characters of extracted text below which a page counts as "no text"
 MAX_TOKENS = 8000
+TIMEOUT = 300
+
+PROVIDERS = {
+    "anthropic": {"label": "Anthropic (Claude)", "kind": "anthropic", "url": "https://api.anthropic.com",
+                  "model": "claude-sonnet-5-5", "key": True, "env": "ANTHROPIC_API_KEY"},
+    "openai": {"label": "OpenAI-kompatibel", "kind": "openai", "url": "https://api.openai.com/v1",
+               "model": "gpt-4o", "key": True, "env": "OPENAI_API_KEY"},
+    "ollama": {"label": "Ollama (lokal)", "kind": "openai", "url": "http://localhost:11434/v1",
+               "model": "llama3.2-vision", "key": False, "env": None},
+}
 
 SYSTEM = """Du erstellst aus Notizen einen kompakten Lernzettel auf Deutsch, als Markdown.
 - Gliedere den Inhalt nach Themen mit Überschriften (# und ##).
@@ -37,17 +51,54 @@ class AIError(Exception):
     pass
 
 
-def api_key():
-    return os.environ.get("ANTHROPIC_API_KEY") or settings.lookup_secret(SERVICE, ACCOUNT) or ""
+@dataclass
+class Config:
+    provider: str = "anthropic"
+    base_url: str = ""
+    model: str = ""
+    images: bool = True
+
+    def resolved(self):
+        """Provider defaults for every field the user left empty."""
+        p = PROVIDERS.get(self.provider, PROVIDERS["anthropic"])
+        return {"kind": p["kind"], "url": (self.base_url or p["url"]).rstrip("/"),
+                "model": self.model or p["model"], "key": p["key"]}
 
 
-def save_api_key(key):
-    settings.store_secret(SERVICE, ACCOUNT, key)
+def load_config():
+    s = settings.get("ai") or {}
+    known = {k: s[k] for k in Config.__dataclass_fields__ if k in s}
+    return Config(**known)
+
+
+def save_config(cfg):
+    settings.load()["ai"].update(asdict(cfg))
+    settings.save()
+
+
+def needs_key(provider):
+    return PROVIDERS.get(provider, PROVIDERS["anthropic"])["key"]
+
+
+def _account(provider):
+    return "%s-api-key" % provider
+
+
+def api_key(provider):
+    env = PROVIDERS.get(provider, {}).get("env")
+    if env and os.environ.get(env):
+        return os.environ[env]
+    return settings.lookup_secret(SERVICE, _account(provider)) or ""
+
+
+def save_api_key(provider, key):
+    settings.store_secret(SERVICE, _account(provider), key)
 
 
 def collect(doc, images=True, max_pages=MAX_PAGES):
-    """Content blocks for the API: text per page, page images for handwritten or text-less pages.
+    """Content blocks: text per page, page images for handwritten or text-less pages.
 
+    Blocks use the Anthropic shape; ``send`` converts them for OpenAI-style servers.
     Returns ``(blocks, skipped)`` where ``skipped`` counts pages beyond ``max_pages``.
     """
     res = render.ResourceCache(doc)
@@ -82,46 +133,84 @@ def _page_text(doc, page, res):
 
 
 def build_request(blocks, title, model=MODEL):
+    """Anthropic Messages API body."""
     content = [{"type": "text", "text": "Notizbuch: %s\nErstelle daraus den Lernzettel." % title}] + blocks
     return {"model": model, "max_tokens": MAX_TOKENS, "system": SYSTEM,
             "messages": [{"role": "user", "content": content}]}
 
 
-def send(payload, key, post=None):
-    """POST to the Messages API and return the answer text.  ``post`` replaces the HTTP call in tests."""
-    if post is None:
-        post = _post
+def build_chat_request(blocks, title, model):
+    """OpenAI Chat Completions body (also used by Ollama)."""
+    content = []
+    for b in [{"type": "text", "text": "Notizbuch: %s\nErstelle daraus den Lernzettel." % title}] + blocks:
+        if b["type"] == "image":
+            src = b["source"]
+            url = "data:%s;base64,%s" % (src["media_type"], src["data"])
+            content.append({"type": "image_url", "image_url": {"url": url}})
+        else:
+            content.append({"type": "text", "text": b["text"]})
+    return {"model": model, "max_tokens": MAX_TOKENS,
+            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}]}
+
+
+def _prepare(cfg, key, blocks, title):
+    r = cfg.resolved()
+    if r["kind"] == "anthropic":
+        headers = {"anthropic-version": "2023-06-01", "content-type": "application/json"}
+        if key:
+            headers["x-api-key"] = key
+        return r["url"] + "/v1/messages", headers, build_request(blocks, title, r["model"])
+    headers = {"content-type": "application/json"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    return r["url"] + "/chat/completions", headers, build_chat_request(blocks, title, r["model"])
+
+
+def _extract(kind, data):
+    if kind == "anthropic":
+        text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+    else:
+        text = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+    text = text.strip()
+    if not text:
+        raise AIError("Das Modell hat keinen Text geliefert")
+    return text
+
+
+def _post(url, headers, body):
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers=headers)
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def send(cfg, blocks, title, key, post=None):
+    """Call the configured provider and return the Markdown answer.
+
+    ``post(url, headers, body) -> dict`` replaces the HTTP call (used in tests).
+    """
+    post = post or _post
+    url, headers, body = _prepare(cfg, key, blocks, title)
     try:
-        data = post(payload, key)
+        data = post(url, headers, body)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")
         e.close()
         try:
             detail = json.loads(detail).get("error", {}).get("message", detail)
-        except ValueError:
+        except (ValueError, AttributeError):
             pass
         raise AIError("API-Fehler %d: %s" % (e.code, detail)) from e
     except urllib.error.URLError as e:
-        raise AIError("Keine Verbindung zur API: %s" % e.reason) from e
-    text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
-    if not text:
-        raise AIError("Die API hat keinen Text geliefert")
-    return text
+        raise AIError("Keine Verbindung zu %s: %s" % (url, e.reason)) from e
+    return _extract(cfg.resolved()["kind"], data)
 
 
-def _post(payload, key):
-    req = urllib.request.Request(API_URL, data=json.dumps(payload).encode("utf-8"), method="POST", headers={
-        "x-api-key": key, "anthropic-version": API_VERSION, "content-type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return json.loads(r.read().decode("utf-8"))
-
-
-def study_sheet(doc, key, images=True, post=None):
+def study_sheet(doc, cfg, key, post=None):
     """Markdown study sheet for a notebook.  Raises ``AIError`` with a German message on failure."""
-    if not key:
+    if needs_key(cfg.provider) and not key:
         raise AIError("Kein API-Schlüssel hinterlegt")
-    blocks, skipped = collect(doc, images=images)
-    md = send(build_request(blocks, doc.title or "Notizbuch"), key, post=post)
+    blocks, skipped = collect(doc, images=cfg.images)
+    md = send(cfg, blocks, doc.title or "Notizbuch", key, post=post)
     if skipped:
         md += "\n\n*Hinweis: Nur die ersten %d Seiten wurden berücksichtigt.*" % MAX_PAGES
     return md

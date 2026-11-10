@@ -161,8 +161,12 @@ Große Importe laufen im Hintergrund. Ein Balken oben zeigt den Fortschritt, dor
 Aus einem Notizbuch wird ein Lernzettel (Überschriften, Stichpunkte, LaTeX-Formeln) als neues Notizbuch.
 
 - Bibliothek: Rechtsklick auf das Heft → *Lernzettel mit KI erstellen…* · Im Heft: Menü ☰ → *Lernzettel mit KI erstellen…*
-- Beim ersten Mal den **Anthropic-API-Schlüssel** eingeben. Er wird im Schlüsselbund gespeichert. Alternativ die Umgebungsvariable `ANTHROPIC_API_KEY` setzen.
-- **Was gesendet wird:** Text aus PDFs und Textfeldern, dazu handgeschriebene Seiten als Bild (abschaltbar, dann werden Handschriftseiten nicht gelesen). Höchstens 60 Seiten. Die Inhalte gehen an die Anthropic-API (`api.anthropic.com`).
+- **Anbieter wählen:**
+  - **Anthropic (Claude):** API-Schlüssel nötig (Umgebungsvariable `ANTHROPIC_API_KEY` oder Eingabe im Dialog).
+  - **OpenAI-kompatibel:** Server-Adresse, Modell und Schlüssel. Passt zu OpenAI (`https://api.openai.com/v1`), Mistral, LM Studio, llama.cpp-Server und anderen Diensten mit `/chat/completions`. Umgebungsvariable `OPENAI_API_KEY` wird ebenfalls gelesen.
+  - **Ollama (lokal):** Kein Schlüssel. Server unter `http://localhost:11434/v1` (Standard), z. B. mit `ollama pull llama3.2-vision`. Handschrift braucht ein Modell, das Bilder versteht.
+- Schlüssel werden im Schlüsselbund gespeichert, Server und Modell in den Einstellungen.
+- **Was gesendet wird:** Text aus PDFs und Textfeldern, dazu handgeschriebene Seiten als Bild (abschaltbar). Höchstens 60 Seiten. Bei Anthropic und OpenAI gehen die Inhalte an deren Server; bei Ollama bleiben sie auf deinem Rechner.
 - Die Erstellung läuft im Hintergrund und kann einige Minuten dauern. Das Ergebnis öffnet sich danach als „Lernzettel – Name“.
 
 Auch eine einzelne `.md`-Datei aus einem Vault findet ihre Bilder und Einbettungen, denn WellNotes erkennt den Vault am Ordner `.obsidian`.

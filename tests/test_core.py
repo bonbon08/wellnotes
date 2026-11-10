@@ -20,7 +20,7 @@ from gi.repository import Gtk  # noqa: E402,F401  (initialises GTK types)
 
 import cairo  # noqa: E402
 
-from wellnotes import ai, fileformat, mathrender  # noqa: E402
+from wellnotes import ai, fileformat, mathrender, render  # noqa: E402
 from wellnotes.model import Document, Image, Page, Stroke, clone_elements  # noqa: E402
 
 
@@ -102,6 +102,37 @@ class PdfNotebookTest(unittest.TestCase):
         self.assertEqual(len(fileformat.load(out).pages[0].elements), 1)
 
 
+class TextHitTest(unittest.TestCase):
+    """A click on the same line but away from the written words starts a new text box."""
+
+    def setUp(self):
+        from wellnotes.model import Text
+        self.t = Text("Hallo Welt", 100, 100, 600, size=28)
+        self.t.h = 40
+        self.width = render.text_used_width(self.t)
+
+    def test_click_on_the_words_edits_them(self):
+        from wellnotes import render
+        self.assertTrue(render.text_hit(self.t, 105, 110))
+
+    def test_click_far_right_on_same_line_starts_new_text(self):
+        from wellnotes import render
+        self.assertFalse(render.text_hit(self.t, 100 + self.width + 200, 110))
+
+    def test_click_just_after_the_words_still_edits(self):
+        from wellnotes import render
+        self.assertTrue(render.text_hit(self.t, 100 + self.width + 3, 110))
+
+    def test_click_outside_vertical_range_misses(self):
+        from wellnotes import render
+        self.assertFalse(render.text_hit(self.t, 105, 400))
+
+    def test_empty_box_is_never_hit(self):
+        from wellnotes import render
+        from wellnotes.model import Text
+        self.assertFalse(render.text_hit(Text("", 100, 100, 600, size=28), 105, 110))
+
+
 class FormulaTest(unittest.TestCase):
     def test_png_has_size_and_signature(self):
         data, w, h = mathrender.png(r"\vec{F} = m \cdot \vec{a}", size=28)
@@ -154,30 +185,92 @@ class StudySheetTest(unittest.TestCase):
         self.assertIn("Physik", payload["messages"][0]["content"][0]["text"])
         self.assertIn("LaTeX", payload["system"])
 
-    def test_study_sheet_uses_api_answer(self):
+    def test_anthropic_study_sheet_uses_api_answer(self):
         seen = {}
 
-        def fake_post(payload, key):
-            seen["key"], seen["model"] = key, payload["model"]
+        def fake_post(url, headers, body):
+            seen.update(url=url, key=headers.get("x-api-key"), model=body["model"])
             return {"content": [{"type": "text", "text": "# Kraft\n\n$$F = m a$$"}]}
-        md = ai.study_sheet(self.doc, "sk-test", images=True, post=fake_post)
+        cfg = ai.Config(provider="anthropic", images=True)
+        md = ai.send(cfg, [{"type": "text", "text": "Seite 1"}], "Physik", "sk-test", post=fake_post)
         self.assertEqual(md, "# Kraft\n\n$$F = m a$$")
-        self.assertEqual(seen, {"key": "sk-test", "model": ai.MODEL})
+        self.assertTrue(seen["url"].endswith("/v1/messages"))
+        self.assertEqual(seen["key"], "sk-test")
+        self.assertEqual(seen["model"], ai.PROVIDERS["anthropic"]["model"])
 
-    def test_study_sheet_without_key_fails_clearly(self):
+    def test_study_sheet_needs_key_for_cloud_providers_only(self):
         with self.assertRaises(ai.AIError):
-            ai.study_sheet(self.doc, "", post=lambda p, k: {})
+            ai.study_sheet(self.doc, ai.Config(provider="anthropic"), "", post=lambda u, h, b: {})
+        with self.assertRaises(ai.AIError):
+            ai.study_sheet(self.doc, ai.Config(provider="openai"), "", post=lambda u, h, b: {})
 
     def test_api_error_message_is_passed_on(self):
         import urllib.error
 
-        def failing(payload, key):
-            body = io.BytesIO(json.dumps({"error": {"message": "invalid x-api-key"}}).encode())
-            raise urllib.error.HTTPError(ai.API_URL, 401, "Unauthorized", {}, body)
+        def failing(url, headers, body):
+            raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, io.BytesIO(
+                json.dumps({"error": {"message": "invalid x-api-key"}}).encode()))
         with self.assertRaises(ai.AIError) as cm:
-            ai.study_sheet(self.doc, "bad", post=failing)
+            ai.study_sheet(self.doc, ai.Config(provider="anthropic"), "bad", post=failing)
         self.assertIn("401", str(cm.exception))
         self.assertIn("invalid x-api-key", str(cm.exception))
+
+    def test_provider_defaults(self):
+        r = ai.Config(provider="ollama").resolved()
+        self.assertEqual((r["kind"], r["url"], r["key"]), ("openai", "http://localhost:11434/v1", False))
+        r = ai.Config(provider="openai", base_url="https://example.org/v1/").resolved()
+        self.assertEqual(r["url"], "https://example.org/v1")
+        self.assertEqual(r["model"], ai.PROVIDERS["openai"]["model"])
+
+    def test_openai_compatible_and_ollama_over_http(self):
+        """Real HTTP round trip against a local stand-in for an OpenAI-compatible server."""
+        import http.server
+        import threading
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                seen.append((self.path, self.headers.get("Authorization"), body))
+                out = json.dumps({"choices": [{"message": {"content": "## Lernzettel\n$E=mc^2$"}}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = "http://127.0.0.1:%d/v1" % srv.server_address[1]
+        try:
+            blocks = [{"type": "text", "text": "Seite 1:\nKraft"},
+                      {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}}]
+            md = ai.send(ai.Config(provider="openai", base_url=base, model="m1"), blocks, "Physik", "sk-x")
+            self.assertEqual(md, "## Lernzettel\n$E=mc^2$")
+            path, auth, body = seen[-1]
+            self.assertEqual(path, "/v1/chat/completions")
+            self.assertEqual(auth, "Bearer sk-x")
+            self.assertEqual(body["model"], "m1")
+            self.assertEqual(body["messages"][0]["role"], "system")
+            img = body["messages"][1]["content"][-1]
+            self.assertEqual(img["type"], "image_url")
+            self.assertTrue(img["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+
+            md = ai.send(ai.Config(provider="ollama", base_url=base, model="llava"), blocks, "Physik", "")
+            self.assertTrue(md.startswith("## Lernzettel"))
+            self.assertIsNone(seen[-1][1])  # no Authorization header without a key
+            self.assertEqual(seen[-1][2]["model"], "llava")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_unreachable_server_gives_clear_error(self):
+        with self.assertRaises(ai.AIError) as cm:
+            ai.send(ai.Config(provider="ollama", base_url="http://127.0.0.1:9/v1"),
+                    [{"type": "text", "text": "x"}], "Physik", "")
+        self.assertIn("Keine Verbindung", str(cm.exception))
 
     def test_sheet_can_be_typeset_into_a_notebook(self):
         md = "# Kraft\n\nFormel: $F = m \\cdot a$\n\n$$E = mc^2$$"

@@ -82,6 +82,9 @@ def check(cond, msg):
         failures.append(msg)
 
 
+# A separate application id, so the tests do not hand over to a WellNotes window the user has open.
+import wellnotes.app as _wn_app  # noqa: E402
+_wn_app.APP_ID = "io.github.wellnotes.Tests"
 app = Application()
 exec(open(sys.argv[1]).read())
 

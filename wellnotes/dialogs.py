@@ -266,46 +266,78 @@ class FormulaDialog(Adw.Dialog):
 
 
 class StudySheetDialog(Adw.Dialog):
-    """Asks for the API key (if none is stored) and what to send; ``on_start(key, images)`` runs the job."""
+    """Choose the AI provider, model and key, then ``on_start(cfg, key)`` runs the job."""
 
-    def __init__(self, title, has_key, on_start):
-        super().__init__(title="Lernzettel mit KI", content_width=460)
+    def __init__(self, title, cfg, has_key, on_start):
+        from . import ai
+        super().__init__(title="Lernzettel mit KI", content_width=480, content_height=640)
         self.on_start = on_start
+        self.has_key = has_key  # provider name -> bool, is a key already stored?
         tv = Adw.ToolbarView()
         tv.add_top_bar(Adw.HeaderBar())
         page = Adw.PreferencesPage()
-        info = Adw.PreferencesGroup(
-            description="„%s“ wird an die Anthropic-API (api.anthropic.com) gesendet, damit daraus ein "
-                        "Lernzettel mit Überschriften und Formeln entsteht. Der Lernzettel wird als neues "
-                        "Notizbuch angelegt." % title)
-        page.add(info)
-        keys = Adw.PreferencesGroup(title="Zugang")
-        self.key_row = Adw.PasswordEntryRow(title="Anthropic-API-Schlüssel",
-                                            show_apply_button=False)
-        self.key_row.set_visible(not has_key)
-        keys.add(self.key_row)
-        if has_key:
-            keys.add(Adw.ActionRow(title="API-Schlüssel", subtitle="Gespeichert – wird verwendet"))
-        page.add(keys)
+        page.add(Adw.PreferencesGroup(
+            description="„%s“ wird an den gewählten Dienst gesendet, damit daraus ein Lernzettel mit "
+                        "Überschriften und Formeln entsteht. Mit Ollama bleibt alles auf diesem Rechner. "
+                        "Der Lernzettel wird als neues Notizbuch angelegt." % title))
+        prov = Adw.PreferencesGroup(title="Anbieter")
+        self.keys = list(ai.PROVIDERS)
+        self.provider = Adw.ComboRow(title="Dienst", model=Gtk.StringList.new(
+            [ai.PROVIDERS[k]["label"] for k in self.keys]))
+        self.provider.set_selected(self.keys.index(cfg.provider) if cfg.provider in self.keys else 0)
+        self.provider.connect("notify::selected", self._on_provider)
+        prov.add(self.provider)
+        self.url = Adw.EntryRow(title="Server-Adresse")
+        self.model = Adw.EntryRow(title="Modell")
+        prov.add(self.url)
+        prov.add(self.model)
+        page.add(prov)
+        self.key_group = Adw.PreferencesGroup(title="Zugang")
+        self.key_row = Adw.PasswordEntryRow(title="API-Schlüssel")
+        self.key_group.add(self.key_row)
+        self.key_info = Adw.ActionRow(title="API-Schlüssel", subtitle="Gespeichert – wird verwendet")
+        self.key_group.add(self.key_info)
+        page.add(self.key_group)
         opts = Adw.PreferencesGroup(title="Inhalt")
         self.images = Adw.SwitchRow(title="Handschrift als Bild senden",
-                                    subtitle="Nötig, damit handgeschriebene Seiten gelesen werden. "
-                                             "Verursacht mehr Kosten.", active=True)
+                                    subtitle="Nötig, damit handgeschriebene Seiten gelesen werden. Das Modell "
+                                             "muss Bilder verstehen (bei Ollama z. B. ein Vision-Modell).",
+                                    active=cfg.images)
         opts.add(self.images)
         page.add(opts)
         tv.set_content(page)
         go = Gtk.Button(label="Lernzettel erstellen", css_classes=["suggested-action", "pill"],
                         halign=Gtk.Align.CENTER, margin_top=12, margin_bottom=12)
         go.connect("clicked", self._start)
-        page.add(self._wrap(go))
+        box = Adw.PreferencesGroup()
+        box.add(go)
+        page.add(box)
         self.set_child(tv)
+        self._fill(cfg)
 
-    def _wrap(self, widget):
-        group = Adw.PreferencesGroup()
-        group.add(widget)
-        return group
+    def _current(self):
+        return self.keys[self.provider.get_selected()]
+
+    def _fill(self, cfg):
+        from . import ai
+        name = self._current()
+        defaults = ai.PROVIDERS[name]
+        self.url.set_text(cfg.base_url if cfg.provider == name and cfg.base_url else defaults["url"])
+        self.model.set_text(cfg.model if cfg.provider == name and cfg.model else defaults["model"])
+        stored = self.has_key.get(name, False)
+        self.key_group.set_visible(defaults["key"])
+        self.key_row.set_visible(defaults["key"] and not stored)
+        self.key_info.set_visible(defaults["key"] and stored)
+
+    def _on_provider(self, *a):
+        from . import ai
+        self._fill(ai.Config(provider=self._current()))
 
     def _start(self, *a):
+        from . import ai
+        name = self._current()
+        cfg = ai.Config(provider=name, base_url=self.url.get_text().strip(), model=self.model.get_text().strip(),
+                        images=self.images.get_active())
         key = self.key_row.get_text().strip() if self.key_row.get_visible() else None
         self.close()
-        self.on_start(key or None, self.images.get_active())
+        self.on_start(cfg, key or None)

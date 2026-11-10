@@ -453,29 +453,31 @@ class Library(Adw.NavigationPage):
         threading.Thread(target=work, daemon=True).start()
 
     def study_sheet(self, path):
-        """Ask for the API key and options, then build an AI study sheet (Lernzettel) in the background."""
+        """Choose a provider (Anthropic, OpenAI-compatible, Ollama) and build an AI study sheet in the background."""
         from . import ai
         from .dialogs import StudySheetDialog
         if getattr(self, "_importing", False):
             self.toast("Es läuft bereits ein Import")
             return
         title = fileformat.title_from_path(path)
-        has_key = bool(ai.api_key())
+        cfg = ai.load_config()
+        has_key = {p: bool(ai.api_key(p)) for p in ai.PROVIDERS}
 
-        def start(key, images):
-            key = key or ai.api_key()
-            if not key:
-                self.toast("Kein API-Schlüssel angegeben")
-                return
-            if not has_key and key:
+        def start(cfg, key):
+            if key:
                 try:
-                    ai.save_api_key(key)
+                    ai.save_api_key(cfg.provider, key)
                 except Exception as e:
                     self.toast("Schlüssel konnte nicht gespeichert werden: %s" % e)
-            self._run_study_sheet(path, key, images)
-        StudySheetDialog(title, has_key, start).present(self.window)
+            key = key or ai.api_key(cfg.provider)
+            if ai.needs_key(cfg.provider) and not key:
+                self.toast("Kein API-Schlüssel angegeben")
+                return
+            ai.save_config(cfg)
+            self._run_study_sheet(path, cfg, key)
+        StudySheetDialog(title, cfg, has_key, start).present(self.window)
 
-    def _run_study_sheet(self, path, key, images):
+    def _run_study_sheet(self, path, cfg, key):
         from . import ai
         self._importing = True
         folder = self.folder
@@ -486,7 +488,7 @@ class Library(Adw.NavigationPage):
         def work():
             try:
                 doc = fileformat.load(path)
-                md = ai.study_sheet(doc, key, images=images)
+                md = ai.study_sheet(doc, cfg, key)
                 sheet = fileformat.Document("Lernzettel – " + title)
                 sheet.pages = fileformat.markdown_pages(sheet, md, None)
                 if not sheet.pages:

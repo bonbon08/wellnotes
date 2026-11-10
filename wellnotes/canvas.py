@@ -1326,11 +1326,9 @@ class NotebookCanvas(Gtk.Widget):
             return
         el = None
         for e in reversed(page.elements):
-            if e.kind == "text":
-                b = e.bbox()
-                if b[0] <= px <= b[2] and b[1] <= py <= b[3]:
-                    el = e
-                    break
+            if e.kind == "text" and render.text_hit(e, px, py):
+                el = e
+                break
         t = self.tools
         lines = render.paper_lines(page) if t.text_on_lines else None
         line_h = 0.0

@@ -93,12 +93,18 @@ def s_import_done():
 
 
 def s_study_dialog():
+    from wellnotes import ai
     got = {}
-    d = StudySheetDialog("Physik", True, lambda key, images: got.update(key=key, images=images))
+    d = StudySheetDialog("Physik", ai.Config(provider="ollama"), {"ollama": False},
+                         lambda cfg, key: got.update(cfg=cfg, key=key))
     d.present(state["win"])
+    check(d.url.get_text() == ai.PROVIDERS["ollama"]["url"] and not d.key_group.get_visible() or
+          d.key_group.get_visible() is False, "ollama needs no key row")
     d.images.set_active(False)
     d._start()
-    check(got == {"key": None, "images": False}, "study sheet dialog passes options (stored key is used)")
+    cfg = got.get("cfg")
+    check(cfg is not None and cfg.provider == "ollama" and not cfg.images and got["key"] is None,
+          "study sheet dialog passes provider and options")
 
 
 steps += [s_init, s_open, W, s_insert, W, s_edit, W, s_dialog, W, s_study_dialog, W, s_import_start, W, W, W, W, W, s_import_done, W]

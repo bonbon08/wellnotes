@@ -239,6 +239,23 @@ def text_layout(cr, t):
     return layout
 
 
+def text_used_width(t):
+    """Width of the text as it is set (longest line), not the width of the box."""
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+    return text_layout(cairo.Context(surf), t).get_pixel_extents()[1].width
+
+
+def text_hit(t, px, py):
+    """Does a click at (px, py) belong to this text box?  Only near the written text, not the whole box."""
+    if not (t.text or "").strip():
+        return False
+    x0, y0, _, y1 = t.bbox()
+    if not (y0 <= py <= y1):
+        return False
+    margin = max(6.0, t.size * 0.4)
+    return t.x - margin <= px <= t.x + text_used_width(t) + margin
+
+
 def paper_lines(page):
     """(line spacing, y of the first ruled line, left margin) of lined/grid/dotted paper, else None."""
     bg = page.background
