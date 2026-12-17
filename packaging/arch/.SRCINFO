@@ -1,6 +1,6 @@
 pkgbase = wellnotes
 	pkgdesc = Handwritten notes for Linux (GTK 4) – compatible with .goodnotes files, Markdown/Obsidian import, Nextcloud/Google Drive sync
-	pkgver = 0.4.1
+	pkgver = 0.6.0
 	pkgrel = 1
 	url = https://github.com/bonbon08/wellnotes
 	arch = any
@@ -22,7 +22,13 @@ pkgbase = wellnotes
 	optdepends = libsecret: store sync passwords in the system keyring
 	optdepends = gnome-online-accounts: Google Drive sign-in via GNOME Online Accounts
 	optdepends = gnome-keyring: keyring backend for libsecret
-	source = wellnotes-0.4.1.tar.gz::https://github.com/bonbon08/wellnotes/archive/refs/tags/v0.4.1.tar.gz
-	sha256sums = bce9c3d278437753884d0fb90b63ee6fbecbf7bf566112b6b2321991389a0520
+	optdepends = python-fonttools: create your own handwriting font
+	optdepends = gst-plugins-base: record voice notes
+	optdepends = gst-plugins-good: microphone input and video playback
+	optdepends = ffmpeg: video preview pictures
+	optdepends = libreoffice-fresh: import PowerPoint and other office documents
+	optdepends = tesseract: local handwriting recognition
+	source = wellnotes-0.6.0.tar.gz::https://github.com/bonbon08/wellnotes/archive/refs/tags/v0.6.0.tar.gz
+	sha256sums = 53f834d7dba3eb4ffc48fbfcfb2dfb763d0f26a7da9dfbf01c0055e02c32e863
 
 pkgname = wellnotes

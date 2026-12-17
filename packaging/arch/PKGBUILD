@@ -19,7 +19,7 @@ optdepends=('python-matplotlib: LaTeX formulas in Markdown notes'
             'libreoffice-fresh: import PowerPoint and other office documents'
             'tesseract: local handwriting recognition')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('bce9c3d278437753884d0fb90b63ee6fbecbf7bf566112b6b2321991389a0520')
+sha256sums=('53f834d7dba3eb4ffc48fbfcfb2dfb763d0f26a7da9dfbf01c0055e02c32e863')
 
 build() {
   cd "$pkgname-$pkgver"
