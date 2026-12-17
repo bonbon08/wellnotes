@@ -11,11 +11,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import fileformat  # noqa: E402
+from . import fileformat, media  # noqa: E402
 from .dialogs import NewNotebookDialog  # noqa: E402
 from .model import PAPER_COLORS  # noqa: E402
 
-IMPORT_EXTS = (".pdf", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff")
+IMPORT_EXTS = ((".pdf", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff",
+                ".wellnotes") + media.OFFICE_EXTS + media.VIDEO_EXTS + media.AUDIO_EXTS)
 
 
 def library_root():
@@ -352,9 +353,9 @@ class Library(Adw.NavigationPage):
     # operations
 
     def new_notebook(self):
-        def create(title, size, paper, color, cover):
+        def create(title, size, paper, color, cover, whiteboard=False):
             names = {v: k for k, v in PAPER_COLORS.items()}
-            doc = fileformat.new_notebook(title, size, paper, names.get(tuple(color), "white"), cover)
+            doc = fileformat.new_notebook(title, size, paper, names.get(tuple(color), "white"), cover, whiteboard)
             path = unique_path(self.folder, title, fileformat.EXT)
             doc.path = path
             fileformat.save(doc, path)
@@ -380,7 +381,8 @@ class Library(Adw.NavigationPage):
     def import_dialog(self):
         dlg = Gtk.FileDialog(title="Importieren")
         f = Gtk.FileFilter(name="Unterstützte Dateien")
-        for pat in ("*.goodnotes", "*.pdf", "*.md", "*.markdown", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.zip"):
+        for pat in ("*.goodnotes", "*.wellnotes", "*.pdf", "*.md", "*.markdown", "*.png", "*.jpg", "*.jpeg",
+                    "*.webp", "*.zip") + tuple("*" + e for e in media.OFFICE_EXTS + media.VIDEO_EXTS):
             f.add_pattern(pat)
         f.add_mime_type("application/pdf")
         f.add_mime_type("text/markdown")

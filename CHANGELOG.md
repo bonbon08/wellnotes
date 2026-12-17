@@ -2,6 +2,18 @@
 
 ## Unveröffentlicht
 
+- **Seitenleisten-Bedienung** (alternativ, umschaltbar): Werkzeuge in einer Spalte links – oben Bibliothek und Exportieren, darunter Stift/Radierer/Textmarker, Text/Bild/Lasso, Formen/Formel/Mikrofon, dann die Einstellungen des gewählten Werkzeugs; unten geteilte Ansicht, „MD“ und „nach oben schieben“ (zurück zur Leiste oben). Seitenübersicht, Menü und Fensterknöpfe schweben oben rechts über der Seite. Umschalten im Menü (☰ → Werkzeuge in der Seitenleiste), mit dem Knopf rechts in der Werkzeugleiste oder unter Einstellungen → Bedienung.
+- **Markdown-Notizen („MD“)**: Zu jedem Heft gibt es Notizen in Markdown (Strg+Umschalt+M). „Aus Heft“ übernimmt getippten und erkannten Text, „Als Seiten“ setzt die Notizen mit Formeln als neue Seiten.
+- **Text in Zeilen**: Auf liniertem Papier belegt größere Schrift ganze Vielfache der Linien (die Vorgabe „Groß“ ist jetzt eine Überschrift über zwei Linien).
+- **Whiteboards**: Neues Notizbuch → Whiteboard. Eine große Fläche, die beim Zeichnen nahe am rechten oder unteren Rand wächst.
+- **Lernkarten**: Menü → Lernkarten. Karten von Hand anlegen, aus einer Lasso-Auswahl („Lernkarte“ im Auswahlmenü) oder mit KI erstellen lassen; Lernen mit Karteikasten (5 Fächer, fällige Karten zuerst).
+- **Videos und Sprachnotizen**: Videos einfügen (mit Vorschaubild, Name und Länge) und Sprachnotizen aufnehmen (Menü oder Mikrofon in der Seitenleiste). Abspielen über „▶ Abspielen“ im Auswahlmenü. In GoodNotes und im PDF erscheint das Vorschaubild.
+- **PowerPoint und Office**: .pptx, .ppt, .odp, .docx, .odt … werden mit LibreOffice in PDF-Seiten umgewandelt (Importieren oder Menü → PowerPoint / Office einfügen).
+- **Eigene Schrift erstellen**: Buchstaben mit dem Stift zeichnen, als Schrift installieren und für Textfelder benutzen oder als .ttf exportieren (Menü oder Einstellungen → Schrift).
+- **Zusammen bearbeiten per Web-Link**: Menü → Zusammen bearbeiten. Wer den Link hat, sieht das Heft im Browser und schreibt mit Stift, Finger oder Maus darauf, tippt Text oder radiert; Änderungen erscheinen sofort bei allen und lassen sich in WellNotes rückgängig machen. Im Heimnetz direkt über den PC, übers Internet mit einer eigenen öffentlichen Adresse (Server/Tunnel).
+- **`.wellnotes`-Paket**: Export und Import einer ZIP-Datei mit `files.json`, dem `.goodnotes`-Heft, einem PDF, einer reinen Textansicht (`.md`, Bilder und Handschrift als ASCII), `Notizen/` (Markdown-Notizen, Lernkarten), `P-ascii/` und `voice/` (Sprachnotizen).
+- **MCP**: neue Befehle `get_note` und `get_note_page` (Text plus PNG-Bild jeder Seite, Hefte per Name) und `add_note` (leere Seite anhängen, nur mit Schreibrecht).
+
 - Auswahl verschieben: Die Aktionsleiste über Bildern und Formeln hängt nicht mehr. Sie wird während des Ziehens ausgeblendet und erscheint nach dem Loslassen wieder.
 - **Schriften**: Eigene Schriftarten (.ttf/.otf) lassen sich unter Einstellungen → Schrift installieren und als Standardschrift für Textfelder wählen.
 - **Handschrift-Erkennung (OCR)** (optional, Einstellungen): erkennt Handschrift nach dem Speichern lokal mit `tesseract`. Nichts wird ins Netz geschickt. Erkennung ist eingeschränkt.

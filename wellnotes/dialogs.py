@@ -4,7 +4,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
 from . import render  # noqa: E402
 from .model import COVER_COLORS, PAGE_SIZES, PAPER_COLORS, Background, Document, Page  # noqa: E402
@@ -100,6 +100,10 @@ class NewNotebookDialog(Adw.Dialog):
         g.add(self.title_row)
         self.size_row = Adw.ComboRow(title="Format", model=Gtk.StringList.new([s[1] for s in SIZES]))
         g.add(self.size_row)
+        self.wb_row = Adw.SwitchRow(title="Whiteboard",
+                                    subtitle="Eine große Fläche, die beim Zeichnen am Rand mitwächst")
+        self.wb_row.bind_property("active", self.size_row, "sensitive", GObject.BindingFlags.INVERT_BOOLEAN)
+        g.add(self.wb_row)
         page.add(g)
 
         g = Adw.PreferencesGroup(title="Umschlag")
@@ -144,7 +148,7 @@ class NewNotebookDialog(Adw.Dialog):
         title = self.title_row.get_text().strip() or "Unbenanntes Notizbuch"
         size = SIZES[self.size_row.get_selected()][0]
         self.close()
-        self.on_create(title, size, self.paper.kind, self.paper.color, self.cover)
+        self.on_create(title, size, self.paper.kind, self.paper.color, self.cover, self.wb_row.get_active())
 
 
 class PaperDialog(Adw.Dialog):
@@ -268,18 +272,19 @@ class FormulaDialog(Adw.Dialog):
 class StudySheetDialog(Adw.Dialog):
     """Choose the AI provider, model and key, then ``on_start(cfg, key)`` runs the job."""
 
-    def __init__(self, title, cfg, has_key, on_start):
+    def __init__(self, title, cfg, has_key, on_start, dialog_title="Lernzettel mit KI", description=None):
         from . import ai
-        super().__init__(title="Lernzettel mit KI", content_width=480, content_height=640)
+        super().__init__(title=dialog_title, content_width=480, content_height=640)
         self.on_start = on_start
         self.has_key = has_key  # provider name -> bool, is a key already stored?
         tv = Adw.ToolbarView()
         tv.add_top_bar(Adw.HeaderBar())
         page = Adw.PreferencesPage()
         page.add(Adw.PreferencesGroup(
-            description="„%s“ wird an den gewählten Dienst gesendet, damit daraus ein Lernzettel mit "
-                        "Überschriften und Formeln entsteht. Mit Ollama bleibt alles auf diesem Rechner. "
-                        "Der Lernzettel wird als neues Notizbuch angelegt." % title))
+            description=description or
+            "„%s“ wird an den gewählten Dienst gesendet, damit daraus ein Lernzettel mit "
+            "Überschriften und Formeln entsteht. Mit Ollama bleibt alles auf diesem Rechner. "
+            "Der Lernzettel wird als neues Notizbuch angelegt." % title))
         prov = Adw.PreferencesGroup(title="Anbieter")
         self.keys = list(ai.PROVIDERS)
         self.provider = Adw.ComboRow(title="Dienst", model=Gtk.StringList.new(
@@ -341,3 +346,89 @@ class StudySheetDialog(Adw.Dialog):
         key = self.key_row.get_text().strip() if self.key_row.get_visible() else None
         self.close()
         self.on_start(cfg, key or None)
+
+
+class CollabDialog(Adw.Dialog):
+    """Start/stop sharing a notebook through a web link and show the link."""
+
+    def __init__(self, editor):
+        from . import settings
+        super().__init__(title="Zusammen bearbeiten", content_width=520)
+        self.editor = editor
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        page = Adw.PreferencesPage()
+        intro = Adw.PreferencesGroup(
+            description="Wer den Link hat, kann das Heft im Browser ansehen und darauf schreiben – mit Stift, "
+                        "Finger oder Maus, auch auf Handy und Tablet. Änderungen erscheinen sofort bei allen. "
+                        "Der Link funktioniert im selben Netzwerk (WLAN). Über das Internet geht es mit einer "
+                        "öffentlichen Adresse in den Einstellungen (z. B. eigener Server oder Tunnel).")
+        page.add(intro)
+        g = Adw.PreferencesGroup(title="Link")
+        self.switch = Adw.SwitchRow(title="Heft freigeben", subtitle="Endet, wenn du das Heft schließt")
+        g.add(self.switch)
+        self.link_row = Adw.ActionRow(title="Link", subtitle_selectable=True)
+        self.link_row.add_css_class("property")
+        copy = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                          tooltip_text="Link kopieren")
+        copy.connect("clicked", lambda b: self._copy())
+        self.link_row.add_suffix(copy)
+        opener = Gtk.Button(icon_name="web-browser-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                            tooltip_text="Im Browser öffnen")
+        opener.connect("clicked", lambda b: self._open())
+        self.link_row.add_suffix(opener)
+        g.add(self.link_row)
+        self.status_row = Adw.ActionRow(title="Status")
+        g.add(self.status_row)
+        page.add(g)
+        srv = Adw.PreferencesGroup(title="Über einen Server")
+        cfg = settings.get("collab")
+        self.public = Adw.EntryRow(title="Öffentliche Adresse (leer = nur im Heimnetz)",
+                                   text=cfg.get("public_url") or "", show_apply_button=True)
+        self.public.connect("apply", self._on_public)
+        srv.add(self.public)
+        self.port = Adw.SpinRow.new_with_range(1024, 65535, 1)
+        self.port.set_title("Port")
+        self.port.set_value(int(cfg.get("port") or 8765))
+        self.port.connect("notify::value", lambda r, *a: settings.put("collab", "port", int(r.get_value())))
+        srv.add(self.port)
+        page.add(srv)
+        tv.set_content(page)
+        self.toasts = Adw.ToastOverlay(child=tv)
+        self.set_child(self.toasts)
+        self.switch.set_active(editor.collab is not None)
+        self.switch.connect("notify::active", self._on_switch)
+        self._update()
+
+    def _on_switch(self, row, *a):
+        if row.get_active():
+            try:
+                session = self.editor.start_collab()
+                session.on_status = lambda text: self.status_row.set_subtitle(text)
+            except OSError as e:
+                self.toasts.add_toast(Adw.Toast(title="Freigabe nicht möglich: %s" % e))
+                row.set_active(False)
+        else:
+            self.editor.stop_collab()
+        self._update()
+
+    def _on_public(self, row):
+        from . import settings
+        settings.put("collab", "public_url", row.get_text().strip())
+        self._update()
+
+    def _update(self):
+        s = self.editor.collab
+        self.link_row.set_sensitive(s is not None)
+        self.link_row.set_subtitle(s.url() if s else "Nicht freigegeben")
+        self.status_row.set_subtitle(s.status_text() if s else "–")
+        self.port.set_sensitive(s is None)
+
+    def _copy(self):
+        if self.editor.collab:
+            self.get_clipboard().set(self.editor.collab.url())
+            self.toasts.add_toast(Adw.Toast(title="Link kopiert"))
+
+    def _open(self):
+        if self.editor.collab:
+            Gtk.UriLauncher(uri=self.editor.collab.local_url()).launch(self.editor.window, None, None, None)

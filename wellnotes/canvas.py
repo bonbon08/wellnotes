@@ -22,6 +22,8 @@ MAX_CACHE_PIXELS = 10_000_000
 STRIP = 256  # rows per GPU texture strip of a page cache
 HANDLE = 9  # screen px
 INK_TILE = 128  # device px per GPU texture tile of the live ink layer
+WHITEBOARD_MARGIN = 250.0  # page units: drawing this close to the edge of a whiteboard enlarges it
+WHITEBOARD_GROW = 900.0
 
 
 class Tools:
@@ -127,6 +129,12 @@ class _Renderer:
         if surf is not None:
             self.on_done(key, surf)
         return False
+
+
+def lines_for_size(size):
+    """How many ruled lines a text of ``size`` takes: one up to about one line height, then whole
+    multiples (a size-56 heading spans two lines)."""
+    return max(1, round(size / render.LINE_SPACING))
 
 
 def render_snapshot(page):
@@ -1096,12 +1104,31 @@ class NotebookCanvas(Gtk.Widget):
         old = page.version
         page.elements.extend(elements)
         self.doc.commit(token)
-        if any(e.kind == "image" for e in elements):
+        if self.doc.whiteboard and self._grow_whiteboard(page, elements):
+            self.invalidate(page)
+        elif any(e.kind == "image" for e in elements):
             self.invalidate(page)
         else:
             self._paint_onto_cache(page, elements, old)
         self.queue_draw()
         self.emit("changed")
+
+    def _grow_whiteboard(self, page, elements):
+        """Whiteboards have no edge: drawing close to the right or bottom border adds room."""
+        box = bbox_union(e.bbox() for e in elements)
+        if box is None:
+            return False
+        grew = False
+        if box[2] > page.width - WHITEBOARD_MARGIN:
+            page.width = box[2] + WHITEBOARD_GROW
+            grew = True
+        if box[3] > page.height - WHITEBOARD_MARGIN:
+            page.height = box[3] + WHITEBOARD_GROW
+            grew = True
+        if grew:
+            page.touch()
+            self.relayout()
+        return grew
 
     # ------------------------------------------------------------------
     # eraser
@@ -1344,11 +1371,14 @@ class NotebookCanvas(Gtk.Widget):
         if el is None:
             if lines:
                 # Snap to the ruled line under the click: the text row is the band above that line.
+                # Bigger text takes a whole number of lines (a heading spans two, …); its last
+                # row sits on the line that was clicked.
                 step, y0, margin = lines
-                row = max(0, math.ceil((py - y0) / step))
-                el_y = y0 + (row - 1) * step
-                line_h = step
-                size = step * 0.62
+                n = lines_for_size(t.text_size)
+                row = max(n - 1, math.ceil((py - y0) / step))
+                el_y = y0 + (row - n) * step
+                line_h = step * n
+                size = line_h * 0.62
                 if page.background.kind in ("lined", "narrow") and px < margin + step * 0.4:
                     px = margin + step * 0.4
             else:

@@ -39,6 +39,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.lib_row.add_suffix(b)
         g.add(self.lib_row)
         page.add(g)
+        page.add(self._ui_group())
         page.add(self._fonts_group())
         page.add(self._ocr_group())
         page.add(self._mcp_group())
@@ -62,6 +63,18 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 cb(f.get_path())
         dlg.select_folder(self.window, None, done)
 
+    # -- layout
+
+    def _ui_group(self):
+        g = Adw.PreferencesGroup(title="Bedienung")
+        row = Adw.SwitchRow(title="Werkzeuge in der Seitenleiste",
+                            subtitle="Werkzeugspalte links statt Leiste oben; mehr Platz für die Seite",
+                            active=settings.get("ui", "layout") == "sidebar")
+        row.connect("notify::active", lambda r, *a: self.window.set_layout("sidebar" if r.get_active()
+                                                                           else "classic"))
+        g.add(row)
+        return g
+
     # -- fonts
 
     def _fonts_group(self):
@@ -78,6 +91,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
         b.connect("clicked", lambda *a: self._install_font_dialog())
         add.add_suffix(b)
         g.add(add)
+        make = Adw.ActionRow(title="Eigene Schrift erstellen…", subtitle="Buchstaben mit dem Stift zeichnen, "
+                                                                          "als Schrift installieren oder exportieren",
+                             activatable=True)
+        make.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        make.connect("activated", lambda r: self._font_creator())
+        g.add(make)
         self.font_rows = []
         self._font_sync = False
         self._refresh_fonts()
@@ -105,6 +124,15 @@ class PreferencesDialog(Adw.PreferencesDialog):
             row.add_suffix(b)
             self.font_group.add(row)
             self.font_rows.append(row)
+
+    def _font_creator(self):
+        from .fontdialog import FontCreatorDialog
+
+        def installed(family):
+            settings.put("fonts", "text", family)
+            self.window.tools.text_font = family
+            self._refresh_fonts()
+        FontCreatorDialog(self.window, installed).present(self)
 
     def _on_font_selected(self, row, *a):
         if self._font_sync:
@@ -176,7 +204,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         g = Adw.PreferencesGroup(title="KI-Zugriff (MCP)",
                                  description="KIs können Hefte immer lesen. Ändern dürfen sie nur, "
                                              "wenn du es hier erlaubst. Einrichtung: docs/mcp.md")
-        row = Adw.SwitchRow(title="KI darf Textfelder hinzufügen",
+        row = Adw.SwitchRow(title="KI darf Textfelder und leere Seiten hinzufügen",
                             subtitle="Nur in Hefte, die gerade nicht in WellNotes geöffnet sind",
                             active=bool(settings.get("mcp").get("write")))
         row.connect("notify::active", lambda r, *a: settings.put("mcp", "write", r.get_active()))

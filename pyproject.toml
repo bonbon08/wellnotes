@@ -40,4 +40,4 @@ packages = ["wellnotes"]
 version = { attr = "wellnotes.__version__" }
 
 [tool.setuptools.package-data]
-wellnotes = ["style.css", "icons/hicolor/scalable/*/*.svg"]
+wellnotes = ["style.css", "icons/hicolor/scalable/*/*.svg", "web/*.html"]

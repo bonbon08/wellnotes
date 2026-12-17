@@ -21,7 +21,9 @@ DEFAULTS = {
     "tools": {},  # per tool: list of three size presets
     "fonts": {"text": "Sans"},  # font family for new text boxes
     "ocr": {"enabled": False, "lang": "deu+eng"},  # local handwriting recognition (tesseract)
-    "mcp": {"write": False},  # may the MCP server add text boxes to notebooks that are not open
+    "mcp": {"write": False},  # may the MCP server add text boxes and pages to notebooks that are not open
+    "ui": {"layout": "classic"},  # classic (toolbar on top) | sidebar (tool column on the left)
+    "collab": {"port": 8765, "public_url": ""},  # web link for editing together
     "sync": {
         "provider": "none",  # none | nextcloud | gdrive | folder
         "auto": True,

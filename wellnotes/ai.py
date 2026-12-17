@@ -132,17 +132,27 @@ def _page_text(doc, page, res):
     return "\n".join(p for p in parts if p)
 
 
-def build_request(blocks, title, model=MODEL):
+SHEET_TASK = "Erstelle daraus den Lernzettel."
+CARDS_SYSTEM = """Du erstellst aus Notizen Lernkarten (Karteikarten) auf Deutsch.
+- Jede Karte prüft genau einen Begriff, eine Formel, einen Zusammenhang oder ein Datum.
+- Vorderseite: eine kurze Frage. Rückseite: eine knappe, vollständige Antwort.
+- Formeln in LaTeX mit $…$.
+- Übernimm nur Inhalte aus den Notizen.
+- Antworte ausschließlich mit einem JSON-Array: [{"front": "…", "back": "…"}, …]"""
+CARDS_TASK = "Erstelle daraus 10 bis 30 Lernkarten."
+
+
+def build_request(blocks, title, model=MODEL, system=SYSTEM, task=SHEET_TASK):
     """Anthropic Messages API body."""
-    content = [{"type": "text", "text": "Notizbuch: %s\nErstelle daraus den Lernzettel." % title}] + blocks
-    return {"model": model, "max_tokens": MAX_TOKENS, "system": SYSTEM,
+    content = [{"type": "text", "text": "Notizbuch: %s\n%s" % (title, task)}] + blocks
+    return {"model": model, "max_tokens": MAX_TOKENS, "system": system,
             "messages": [{"role": "user", "content": content}]}
 
 
-def build_chat_request(blocks, title, model):
+def build_chat_request(blocks, title, model, system=SYSTEM, task=SHEET_TASK):
     """OpenAI Chat Completions body (also used by Ollama)."""
     content = []
-    for b in [{"type": "text", "text": "Notizbuch: %s\nErstelle daraus den Lernzettel." % title}] + blocks:
+    for b in [{"type": "text", "text": "Notizbuch: %s\n%s" % (title, task)}] + blocks:
         if b["type"] == "image":
             src = b["source"]
             url = "data:%s;base64,%s" % (src["media_type"], src["data"])
@@ -150,20 +160,20 @@ def build_chat_request(blocks, title, model):
         else:
             content.append({"type": "text", "text": b["text"]})
     return {"model": model, "max_tokens": MAX_TOKENS,
-            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}]}
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]}
 
 
-def _prepare(cfg, key, blocks, title):
+def _prepare(cfg, key, blocks, title, system=SYSTEM, task=SHEET_TASK):
     r = cfg.resolved()
     if r["kind"] == "anthropic":
         headers = {"anthropic-version": "2023-06-01", "content-type": "application/json"}
         if key:
             headers["x-api-key"] = key
-        return r["url"] + "/v1/messages", headers, build_request(blocks, title, r["model"])
+        return r["url"] + "/v1/messages", headers, build_request(blocks, title, r["model"], system, task)
     headers = {"content-type": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
-    return r["url"] + "/chat/completions", headers, build_chat_request(blocks, title, r["model"])
+    return r["url"] + "/chat/completions", headers, build_chat_request(blocks, title, r["model"], system, task)
 
 
 def _extract(kind, data):
@@ -183,13 +193,13 @@ def _post(url, headers, body):
         return json.loads(r.read().decode("utf-8"))
 
 
-def send(cfg, blocks, title, key, post=None):
+def send(cfg, blocks, title, key, post=None, system=SYSTEM, task=SHEET_TASK):
     """Call the configured provider and return the Markdown answer.
 
     ``post(url, headers, body) -> dict`` replaces the HTTP call (used in tests).
     """
     post = post or _post
-    url, headers, body = _prepare(cfg, key, blocks, title)
+    url, headers, body = _prepare(cfg, key, blocks, title, system, task)
     try:
         data = post(url, headers, body)
     except urllib.error.HTTPError as e:
@@ -214,3 +224,24 @@ def study_sheet(doc, cfg, key, post=None):
     if skipped:
         md += "\n\n*Hinweis: Nur die ersten %d Seiten wurden berücksichtigt.*" % MAX_PAGES
     return md
+
+
+def flashcards(doc, cfg, key, post=None):
+    """Flashcards [{"front", "back"}] for a notebook.  Raises ``AIError`` on failure."""
+    if needs_key(cfg.provider) and not key:
+        raise AIError("Kein API-Schlüssel hinterlegt")
+    blocks, _ = collect(doc, images=cfg.images)
+    answer = send(cfg, blocks, doc.title or "Notizbuch", key, post=post, system=CARDS_SYSTEM, task=CARDS_TASK)
+    start, end = answer.find("["), answer.rfind("]")
+    try:
+        cards = json.loads(answer[start:end + 1]) if start >= 0 < end else None
+    except ValueError:
+        cards = None
+    if not isinstance(cards, list):
+        raise AIError("Das Modell hat keine Lernkarten im erwarteten Format geliefert")
+    out = [{"front": str(c.get("front", "")).strip(), "back": str(c.get("back", "")).strip()}
+           for c in cards if isinstance(c, dict)]
+    out = [c for c in out if c["front"] and c["back"]]
+    if not out:
+        raise AIError("Das Modell hat keine Lernkarten geliefert")
+    return out

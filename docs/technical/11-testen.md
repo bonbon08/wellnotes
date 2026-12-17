@@ -43,8 +43,12 @@ GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 WELLNOTES_LIBRARY=/tmp/wn-test \
 GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 WELLNOTES_LIBRARY=/tmp/wn-test \
   python3 tests/harness.py tests/ui_formula.py
 
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 WELLNOTES_LIBRARY=/tmp/wn-test \
+  python3 tests/harness.py tests/ui_ideas.py   # Seitenleiste, MD, Lernkarten, Web-Link, Whiteboard, .wellnotes
+
 # Ohne Anzeige: Kern-Tests
 python3 tests/test_core.py
+python3 tests/test_ideas.py   # Schrift-Ersteller, Lernkarten-KI, .wellnotes, Office-Import
 ```
 
 ### Exit-Code

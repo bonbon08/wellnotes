@@ -15,14 +15,21 @@
 - **Schreiben wie auf Papier.**
   - Füller mit Druckstufen oder Kuli, frei einstellbare Stärken, Textmarker
   - Radierer (ganzer Strich oder präzise), Formerkennung, Lasso zum Verschieben, Skalieren und Umfärben
-  - Textfelder (auf Wunsch genau auf den Papierlinien) und Bilder
+  - Textfelder (auf Wunsch genau auf den Papierlinien; große Schrift wie Überschriften belegt ganze Vielfache der Linien) und Bilder
+  - **Videos** und **Sprachnotizen** direkt auf der Seite, **PowerPoint/Office**-Dateien als Seiten
 - **Flüssig auch auf älteren Tablets.** GPU-Texturen, inkrementelles Zeichnen und Rendern im Hintergrund
 - **Stift-Unterstützung.** Wacom, Huion, XP-Pen, Surface-Pen und andere Grafiktabletts:
   - Druck steuert die Strichstärke.
   - Die Radierer-Spitze und die Stifttaste radieren.
   - Handflächenerkennung: Finger scrollen (mit Schwung) und zoomen.
   - Wischgesten schließen nie versehentlich ein Heft.
+- **Zwei Bedienungen.** Werkzeugleiste oben oder **Werkzeugspalte links** (Seitenleiste) mit Einstellungen zum gewählten Werkzeug, umschaltbar im Menü oder in den Einstellungen
 - **Mehrere Hefte gleichzeitig.** Tabs und geteilte Ansicht (zwei Hefte nebeneinander, z. B. Skript und Mitschrift)
+- **Whiteboards.** Eine große Fläche, die beim Zeichnen am Rand mitwächst
+- **Markdown-Notizen.** Zu jedem Heft gibt es Notizen in Markdown („MD“), auf Knopfdruck als Seiten gesetzt
+- **Lernkarten.** Karten von Hand, aus einer Lasso-Auswahl oder per KI; Lernen mit Karteikasten (5 Fächer)
+- **Eigene Schrift.** Buchstaben mit dem Stift zeichnen, als TrueType-Schrift exportieren und damit tippen
+- **Zusammen bearbeiten.** Ein Web-Link öffnet das Heft im Browser (Handy, Tablet, PC) – alle schreiben gleichzeitig darauf
 - **Notizbücher.** Endlos scrollbare Seiten, Seitenübersicht, Vollbildmodus, Papiervorlagen (blanko, liniert, kariert, gepunktet), Umschläge, Ordner, Suche, Undo/Redo, Autosave
 - **`.goodnotes` lesen und schreiben.** Das Containerformat von GoodNotes 6 wurde zurückentwickelt ([Spezifikation](docs/goodnotes-format.md)).
 - **Importieren.**
@@ -32,7 +39,8 @@
   - Logseq-/Joplin-Ordner, **Notion**-ZIP-Exporte
 - **Formeln und Lernzettel.** LaTeX-Formeln direkt auf die Seite setzen (∑, Strg+M). Optional erstellt eine KI aus einem Heft einen Lernzettel ([Anleitung](docs/benutzerhandbuch.md))
 - **Synchronisieren.** Mit **Nextcloud/WebDAV**, **Google Drive** oder einem beliebigen Ordner, in beide Richtungen und mit Konfliktkopien
-- **Exportieren.** Als Vektor-PDF oder `.goodnotes`
+- **Exportieren.** Als Vektor-PDF, `.goodnotes` oder als **`.wellnotes`-Paket** (Notizbuch, PDF, Textansicht mit ASCII-Bildern, Notizen, Lernkarten, Sprachnotizen in einer ZIP-Datei)
+- **KI-Zugriff per MCP.** KIs können Hefte lesen (Text und Seitenbilder), durchsuchen und – wenn erlaubt – Textfelder und leere Seiten hinzufügen ([mehr](docs/mcp.md))
 - **Android-App.** Dieselben Notizbücher auf dem Android-Tablet: Stift mit Druck, alle Werkzeuge, Markdown/LaTeX-Import und Nextcloud-Sync mit der Linux-App ([mehr](docs/android.md))
 
 | Android-Tablet: Bibliothek | Android-Tablet: Notizbuch |

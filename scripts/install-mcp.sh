@@ -19,7 +19,8 @@ if ! command -v python3 >/dev/null; then
 fi
 
 echo "==> venv anlegen in $VENV"
-python3 -m venv "$VENV"
+# System packages stay visible (PyGObject/cairo render page pictures for get_note).
+python3 -m venv --system-site-packages "$VENV"
 
 echo "==> mcp-Paket installieren"
 "$PY" -m pip install --upgrade pip >/dev/null

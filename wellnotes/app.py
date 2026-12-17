@@ -60,6 +60,12 @@ class Window(Adw.ApplicationWindow):
                     ed.save(sync=True)
             self.library.refresh()
 
+    def set_layout(self, layout):
+        """Classic toolbar on top or tool column on the left, for all open notebooks."""
+        settings.put("ui", "layout", layout)
+        for ed in self.editors:
+            ed.apply_layout(layout)
+
     def show_workspace(self):
         if self.editors and self.nav.get_visible_page() is not self.workspace:
             self.nav.push(self.workspace)

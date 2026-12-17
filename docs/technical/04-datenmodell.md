@@ -12,6 +12,9 @@ Document
 ├── attachments: {id: bytes}
 ├── cover (Hex-Farbe)
 ├── created, modified (Unix-Zeit)
+├── notes (Markdown-Notizen, „MD“-Ansicht)
+├── cards: [{id, front, back, image, box, due}, ...] (Lernkarten)
+├── whiteboard (Bool: eine Seite, die am Rand wächst)
 ├── path (Dateipfad oder None)
 ├── dirty (Bool)
 └── undo_stack / redo_stack (Snapshot-Historie)
@@ -63,8 +66,12 @@ Element (Stroke | Image | Text)
 | `att` | `str` | Anhangs-ID (verweist auf `Document.attachments`) |
 | `x, y` | `float` | Position (obere linke Ecke) |
 | `w, h` | `float` | Breite und Höhe |
+| `tex` | `str` oder fehlt | LaTeX-Quelle, wenn das Bild eine Formel ist |
+| `media` | `str` oder fehlt | Anhangs-ID des Videos bzw. der Sprachnotiz; `att` ist dann das Vorschaubild |
+| `media_type` | `"video"` / `"audio"` | Art des Mediums |
+| `name` | `str` | Ursprünglicher Dateiname des Mediums |
 
-**Besonderheiten:** `recolored()` gibt sich selbst zurück (Bilder werden nicht umgefärbt).
+**Besonderheiten:** `recolored()` gibt sich selbst zurück (Bilder werden nicht umgefärbt). Videos und Sprachnotizen sind Bilder mit `media`: GoodNotes, PDF-Export und Android sehen nur das Vorschaubild; das Medium liegt als zusätzlicher Anhang im ZIP.
 
 ### Text (Textfeld)
 
@@ -156,10 +163,14 @@ Wendet den vorherigen/nächsten Zustand an, tauscht Undo/Redo-Stack-Einträge un
       "elements": [
         {"kind": "stroke", "id": "...", "color": [...], "width": 2.4, "tool": "pen", "style": "fountain", "points": [[x, y, p], ...]},
         {"kind": "image", "id": "...", "att": "...", "x": ..., "y": ..., "w": ..., "h": ...},
+        {"kind": "image", "id": "...", "att": "<Vorschaubild>", "x": ..., "y": ..., "w": ..., "h": ..., "media": "<Audio-Anhang>", "media_type": "audio", "name": "Sprachnotiz.ogg"},
         {"kind": "text", "id": "...", "text": "...", "x": ..., "y": ..., "w": ..., "size": 28.0, "color": [...], "font": "Sans", "line_h": 0.0}
       ]
     }
-  ]
+  ],
+  "notes": "# Markdown-Notizen …",
+  "cards": [{"id": "...", "front": "Frage", "back": "Antwort", "image": null, "box": 1, "due": 0}],
+  "whiteboard": false
 }
 ```
 

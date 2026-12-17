@@ -24,6 +24,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import uuid
@@ -44,7 +46,8 @@ mcp = FastMCP(
     instructions=(
         "Access to the WellNotes notebook library (handwritten notebooks, stored as .goodnotes "
         "files). Paths are relative to the library root. Page numbers are 1-based. Handwriting is "
-        "not transcribed unless local OCR has run; typed text boxes are always returned as text."
+        "not transcribed unless local OCR has run; typed text boxes are always returned as text. "
+        "get_note and get_note_page also return a PNG per page, so handwriting can be read from the picture."
     ),
 )
 
@@ -267,6 +270,98 @@ def search_notebooks(query: str, folder: str = "", limit: int = 20) -> dict:
 
 
 # ----------------------------------------------------------------------
+# notes by name: text plus page pictures
+
+def _cache_home():
+    return os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+
+
+def find_notebook(name):
+    """Resolve ``name`` (library-relative path, file name or title; case-insensitive) to a notebook file."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("name must not be empty")
+    try:
+        return _inside_library(name if name.endswith(EXT) else name + EXT, want_file=True)
+    except ValueError:
+        pass
+    want = name.lower().removesuffix(EXT)
+    matches = []
+    for full in _notebook_files():
+        stem = os.path.splitext(os.path.basename(full))[0].lower()
+        if want in (stem, _title_from_path(full).lower(), read_notebook(full)["title"].lower()):
+            matches.append(full)
+    if not matches:
+        raise ValueError("Kein Heft mit dem Namen „%s“ gefunden (list_notebooks zeigt alle)" % name)
+    if len(matches) > 1:
+        raise ValueError("Mehrere Hefte heißen „%s“: %s – bitte den Pfad angeben"
+                         % (name, ", ".join(_rel(m) for m in matches)))
+    return matches[0]
+
+
+def page_images(full, pages):
+    """PNG paths for the 1-based ``pages`` of a notebook ({} if rendering is not possible here)."""
+    st = os.stat(full)
+    key = hashlib.sha1(("%s|%d|%d" % (full, st.st_mtime_ns, st.st_size)).encode()).hexdigest()[:20]
+    out_dir = os.path.join(_cache_home(), "wellnotes", "mcp-pages", key)
+    try:
+        from . import pageimages
+        return pageimages.render_pages(full, out_dir, pages)
+    except ImportError:
+        pass  # no PyGObject in this interpreter (e.g. the MCP venv): use the system Python
+    python = shutil.which("python3")
+    if not python:
+        return {}
+    env = dict(os.environ, PYTHONPATH=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        proc = subprocess.run([python, "-m", "wellnotes.pageimages", full, out_dir] + [str(n) for n in pages],
+                              capture_output=True, text=True, timeout=300, env=env, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        print("wellnotes-mcp: Seitenbilder nicht möglich: %s" % e, file=sys.stderr)
+        return {}
+    try:
+        return {int(k): v for k, v in json.loads(proc.stdout.strip().splitlines()[-1]).items()}
+    except (ValueError, IndexError):
+        print("wellnotes-mcp: Seitenbilder nicht möglich: %s" % proc.stderr.strip()[-500:], file=sys.stderr)
+        return {}
+
+
+def _note(full, numbers):
+    nb = read_notebook(full)
+    count = len(nb["pages"])
+    bad = [n for n in numbers if not 1 <= n <= count]
+    if bad:
+        raise ValueError("Page numbers out of range (1-%d): %s" % (count, bad))
+    images = page_images(full, numbers)
+    pages = []
+    for n in numbers:
+        page = dict(nb["pages"][n - 1])
+        page["image"] = images.get(n)
+        pages.append(page)
+    text = "\n\n".join("--- Seite %d ---\n%s" % (p["page"], "\n".join(
+        t for t in (p["text"], p["handwriting_text"]) if t)) for p in pages)
+    return {"path": _rel(full), "title": nb["title"], "page_count": count, "text": text, "pages": pages}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def get_note(name: str) -> dict:
+    """Get a whole note (notebook) by name: its text and one PNG picture path per page.
+
+    ``name`` is the notebook's title, file name or library-relative path.  ``text`` joins the
+    typed text and the OCR text of all pages; ``pages[].image`` is the absolute path of a PNG
+    of the page (handwriting included), which can be opened to read what is written.
+    """
+    full = find_notebook(name)
+    return _note(full, list(range(1, len(read_notebook(full)["pages"]) + 1)))
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def get_note_page(name: str, page: int) -> dict:
+    """Like ``get_note``, but only for one page (1-based)."""
+    return _note(find_notebook(name), [page])
+
+
+# ----------------------------------------------------------------------
 # tools: writing (only registered when writing is allowed)
 
 def _rewrite_meta(path, change):
@@ -327,6 +422,34 @@ def add_text_box(path: str, page: int, text: str, x: float = 60.0, y: float = 60
     return {"path": _rel(full), "page": page, "id": element_id}
 
 
+def add_note(name: str) -> dict:
+    """Add an empty page at the end of a note (notebook) and return its page number.
+
+    The page gets the size and paper of the last page (a plain page after imported PDFs).
+    The notebook must not be open in WellNotes.
+    """
+    full = find_notebook(name)
+    if openreg.is_open(full):
+        raise ValueError("Das Heft ist gerade in WellNotes geöffnet. Bitte schließe es dort und versuche es erneut.")
+    if read_notebook(full)["source"] != "wellnotes":
+        raise ValueError("Dieses Heft kann nicht geändert werden: Es wurde nur aus den GoodNotes-Daten gelesen. "
+                         "Öffne und speichere es einmal in WellNotes.")
+    result = {}
+
+    def change(meta):
+        pages = meta.setdefault("pages", [])
+        last = pages[-1] if pages else {"width": 1091.35, "height": 1543.46, "background": {"kind": "lined"}}
+        bg = dict(last.get("background") or {})
+        if bg.get("kind") == "pdf" or not bg:
+            bg = {"kind": "blank", "color": [1, 1, 1], "att": None, "index": 0}
+        pages.append({"id": str(uuid.uuid4()).upper(), "width": last["width"], "height": last["height"],
+                      "background": bg, "elements": []})
+        result["page"] = len(pages)
+
+    _rewrite_meta(full, change)
+    return {"path": _rel(full), "page": result["page"]}
+
+
 # ----------------------------------------------------------------------
 
 def main(argv=None):
@@ -340,8 +463,9 @@ def main(argv=None):
         os.environ["WELLNOTES_LIBRARY"] = args.library
     write = args.allow_write or bool(_app_settings().get("mcp", {}).get("write"))
     if write:
-        mcp.add_tool(add_text_box, annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
-                                                               idempotentHint=False))
+        for tool in (add_text_box, add_note):
+            mcp.add_tool(tool, annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                                           idempotentHint=False))
     # stdout carries the protocol; log to stderr only.
     print("wellnotes-mcp: library %s, writing %s" % (library_root(), "allowed" if write else "off"),
           file=sys.stderr)

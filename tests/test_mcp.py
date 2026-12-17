@@ -172,7 +172,8 @@ class ServerTests(LibraryTestCase):
 
     def test_stdio_client_reads_only_by_default(self):
         tools = self._session_tools([])
-        self.assertEqual(set(tools), {"list_notebooks", "get_notebook", "search_notebooks"})
+        self.assertEqual(set(tools), {"list_notebooks", "get_notebook", "search_notebooks", "get_note",
+                                      "get_note_page"})
         for t in tools.values():
             self.assertTrue(t.annotations.readOnlyHint)
 
@@ -180,6 +181,7 @@ class ServerTests(LibraryTestCase):
         tools = self._session_tools(["--allow-write"])
         self.assertIn("add_text_box", tools)
         self.assertFalse(tools["add_text_box"].annotations.readOnlyHint)
+        self.assertIn("add_note", tools)
 
 
 class WriteTests(LibraryTestCase):
@@ -242,6 +244,64 @@ class WriteTests(LibraryTestCase):
                             signature="0" * 40)
         with self.assertRaises(ValueError):
             mcp_server.add_text_box("alt.goodnotes", 1, "x")
+
+
+class NoteTests(LibraryTestCase):
+    """get_note / get_note_page / add_note: notebooks by name, with page pictures."""
+
+    def setUp(self):
+        super().setUp()
+        self.cache = tempfile.mkdtemp(prefix="wn-cache-")
+        self.state = tempfile.mkdtemp(prefix="wn-state-")
+        self.env = {k: os.environ.get(k) for k in ("XDG_STATE_HOME", "XDG_CACHE_HOME")}
+        os.environ["XDG_CACHE_HOME"] = self.cache
+        os.environ["XDG_STATE_HOME"] = self.state
+        text = {"kind": "text", "id": "T1", "text": "Ohmsches Gesetz", "x": 60, "y": 60, "w": 500, "size": 28,
+                "color": [0, 0, 0, 1], "font": "Sans"}
+        page = {"id": "P1", "width": 1091.35, "height": 1543.46,
+                "background": {"kind": "lined", "color": [1, 1, 1], "att": None, "index": 0}, "elements": [text]}
+        self.elektro = os.path.join(self.lib, "Elektro.goodnotes")
+        make_wellnotes_file(self.elektro, "Elektrizität", [page, dict(page, id="P2", elements=[])],
+                            signature=hashlib.sha1(b"").hexdigest())
+
+    def tearDown(self):
+        for k, v in self.env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.cache, ignore_errors=True)
+        shutil.rmtree(self.state, ignore_errors=True)
+        super().tearDown()
+
+    def test_find_by_title_file_name_or_path(self):
+        for name in ("Elektrizität", "elektro", "Elektro.goodnotes"):
+            self.assertEqual(mcp_server.find_notebook(name), os.path.realpath(self.elektro))
+        with self.assertRaises(ValueError):
+            mcp_server.find_notebook("Gibt es nicht")
+
+    def test_get_note_returns_text_and_page_pictures(self):
+        res = mcp_server.get_note("Elektrizität")
+        self.assertEqual(res["page_count"], 2)
+        self.assertIn("Ohmsches Gesetz", res["text"])
+        for page in res["pages"]:
+            self.assertTrue(page["image"] and os.path.isfile(page["image"]), page)
+            with open(page["image"], "rb") as f:
+                self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+
+    def test_get_note_page_only_one_page(self):
+        res = mcp_server.get_note_page("Elektrizität", 2)
+        self.assertEqual([p["page"] for p in res["pages"]], [2])
+        with self.assertRaises(ValueError):
+            mcp_server.get_note_page("Elektrizität", 3)
+
+    def test_add_note_appends_empty_page(self):
+        res = mcp_server.add_note("Elektrizität")
+        self.assertEqual(res["page"], 3)
+        nb = mcp_server.read_notebook(self.elektro)
+        self.assertEqual(len(nb["pages"]), 3)
+        self.assertEqual(nb["pages"][2]["strokes"] + nb["pages"][2]["images"], 0)
+        self.assertEqual(nb["pages"][2]["background"], "lined")
 
 
 class OcrTests(LibraryTestCase):

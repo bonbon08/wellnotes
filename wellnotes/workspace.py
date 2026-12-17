@@ -159,8 +159,7 @@ class Workspace(Adw.NavigationPage):
             pane.bar.set_visible(not self._fullscreen)
             # Window buttons only once: on the outer edges of the outermost header bars.
             for ed in pane.editors():
-                ed.header.set_show_start_title_buttons(k == 0)
-                ed.header.set_show_end_title_buttons(k == len(self.panes) - 1)
+                ed.set_window_buttons(k == 0, k == len(self.panes) - 1)
         return False
 
     # ------------------------------------------------------------------

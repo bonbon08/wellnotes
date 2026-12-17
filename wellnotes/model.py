@@ -75,22 +75,31 @@ class Stroke:
 
 
 class Image:
-    """A picture.  Formulas are images too: ``tex`` keeps their LaTeX source so they can be edited."""
+    """A picture.  Formulas are images too: ``tex`` keeps their LaTeX source so they can be edited.
+
+    Videos and voice notes are images as well: ``att`` is their poster picture (what GoodNotes and
+    the PDF export show) and ``media`` the attachment with the video or audio file.  ``media_type``
+    is ``"video"`` or ``"audio"`` and ``name`` the original file name.
+    """
 
     kind = "image"
 
-    def __init__(self, att, x, y, w, h, eid=None, tex=None):
+    def __init__(self, att, x, y, w, h, eid=None, tex=None, media=None, media_type=None, name=None):
         self.id = eid or new_id()
         self.att = att
         self.x, self.y, self.w, self.h = x, y, w, h
         self.tex = tex
+        self.media = media
+        self.media_type = media_type
+        self.name = name
 
     def bbox(self):
         return (self.x, self.y, self.x + self.w, self.y + self.h)
 
     def transformed(self, fn, scale=1.0):
         x, y = fn(self.x, self.y)
-        return Image(self.att, x, y, self.w * scale, self.h * scale, tex=self.tex)
+        return Image(self.att, x, y, self.w * scale, self.h * scale, tex=self.tex, media=self.media,
+                     media_type=self.media_type, name=self.name)
 
     def recolored(self, color):
         return self
@@ -99,11 +108,14 @@ class Image:
         d = {"kind": "image", "id": self.id, "att": self.att, "x": self.x, "y": self.y, "w": self.w, "h": self.h}
         if self.tex:
             d["tex"] = self.tex
+        if self.media:
+            d.update(media=self.media, media_type=self.media_type, name=self.name)
         return d
 
     @classmethod
     def from_json(cls, d):
-        return cls(d["att"], d["x"], d["y"], d["w"], d["h"], d.get("id"), d.get("tex"))
+        return cls(d["att"], d["x"], d["y"], d["w"], d["h"], d.get("id"), d.get("tex"), d.get("media"),
+                   d.get("media_type"), d.get("name"))
 
 
 class Text:
@@ -220,6 +232,9 @@ class Document:
         self.dirty = False
         self.undo_stack = []
         self.redo_stack = []
+        self.notes = ""  # Markdown notes about the notebook (the "MD" view)
+        self.cards = []  # flashcards: [{"id", "front", "back", "image", "box", "due"}]
+        self.whiteboard = False  # one page that grows while you draw near its edge
 
     # -- attachments
     def add_attachment(self, data):
@@ -288,6 +303,7 @@ class Document:
             "format": "wellnotes", "version": 1, "id": self.id, "title": self.title, "cover": self.cover,
             "created": self.created, "modified": self.modified,
             "pages": [p.to_json() for p in self.pages],
+            "notes": self.notes, "cards": self.cards, "whiteboard": self.whiteboard,
         }
 
     @classmethod
@@ -298,6 +314,9 @@ class Document:
         doc.created = d.get("created", doc.created)
         doc.modified = d.get("modified", doc.modified)
         doc.pages = [Page.from_json(p) for p in d.get("pages", [])]
+        doc.notes = d.get("notes") or ""
+        doc.cards = list(d.get("cards") or [])
+        doc.whiteboard = bool(d.get("whiteboard"))
         doc.attachments = attachments
         return doc
 
