@@ -89,3 +89,63 @@ flowboxchild {
 .wn-pane.wn-split.wn-pane-active {
   border-top-color: @accent_bg_color;
 }
+
+/* Sidebar layout ("Werkzeuge in der Seitenleiste") */
+.wn-side-panel {
+  padding: 8px;
+  background: @headerbar_bg_color;
+  border-right: 1px solid alpha(@borders, 0.8);
+}
+
+.wn-side-panel .wn-tool {
+  min-height: 40px;
+}
+
+.wn-side-title, .wn-side-controls {
+  background: alpha(@headerbar_bg_color, 0.92);
+  border-radius: 999px;
+  box-shadow: 0 1px 4px alpha(black, 0.18);
+}
+
+.wn-side-title {
+  padding: 5px 14px;
+  font-weight: 600;
+}
+
+.wn-side-controls {
+  padding: 2px 4px;
+}
+
+.wn-recording {
+  color: @error_color;
+  background: alpha(@error_bg_color, 0.18);
+}
+
+.wn-md-editor {
+  font-size: 1.05em;
+}
+
+/* Font creator */
+.wn-glyph-button {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  font-size: 1.1em;
+}
+
+.wn-glyph-button.wn-glyph-done {
+  background: alpha(@success_bg_color, 0.22);
+}
+
+.wn-glyph-pad {
+  box-shadow: 0 1px 4px alpha(black, 0.25);
+}
+
+/* Flashcards */
+.wn-flashcard {
+  padding: 24px;
+}
+
+.wn-card-image {
+  background: white;
+}

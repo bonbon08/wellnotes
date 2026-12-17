@@ -9,11 +9,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import fileformat, render  # noqa: E402
+from . import fileformat, media, ocr, render  # noqa: E402
 from .canvas import NotebookCanvas  # noqa: E402
-from .dialogs import PaperDialog  # noqa: E402
+from .dialogs import FormulaDialog, PaperDialog  # noqa: E402
 from . import settings  # noqa: E402
-from .model import Document, Page  # noqa: E402
+from .model import Document, Image, Page  # noqa: E402
 
 PEN_COLORS = [(0.08, 0.08, 0.1, 1), (0.13, 0.36, 0.86, 1), (0.85, 0.18, 0.18, 1), (0.1, 0.6, 0.3, 1),
               (0.55, 0.25, 0.75, 1)]
@@ -24,11 +24,16 @@ SIZES = {
     "pen": ([1.4, 2.4, 4.0], (0.3, 30.0)),
     "shape": ([1.4, 2.4, 4.0], (0.3, 30.0)),
     "highlighter": ([12.0, 22.0, 34.0], (4.0, 90.0)),
-    "text": ([20.0, 28.0, 40.0], (8.0, 140.0)),
+    "text": ([20.0, 28.0, 56.0], (8.0, 140.0)),  # 56: a heading over two ruled lines
     "eraser": ([6.0, 14.0, 30.0], (2.0, 100.0)),
 }
 SIZE_ATTR = {"pen": "pen_width", "shape": "shape_width", "highlighter": "hl_width", "text": "text_size",
              "eraser": "eraser_size"}
+
+OFFICE_MIMES = ["application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "application/vnd.ms-powerpoint", "application/vnd.oasis.opendocument.presentation",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/msword", "application/vnd.oasis.opendocument.text"]
 
 _clipboard = []  # internal element clipboard shared between editors
 CLIP_MARK = "wellnotes:elements"
@@ -184,6 +189,9 @@ class SizeControl(Gtk.Box):
         settings.save()
 
 
+FORMULA_SIZE = 28.0  # canvas units, like the default text size
+
+
 class Editor(Adw.Bin):
     """One open notebook; lives in a tab of the workspace."""
 
@@ -199,6 +207,11 @@ class Editor(Adw.Bin):
         self._thumb_idle = 0
         self._change_counter = 0
         self._closed = False
+        self.collab = None  # web link session (collab.CollabSession)
+        self.recorder = None  # running voice recording (media.Recorder)
+        self.fs_start = self.fs_end = self.fs_page = None  # only in the classic toolbar
+        self.layout = None
+        self.tool_buttons = {}
 
         self.canvas = NotebookCanvas(doc, self.tools)
         self.canvas.set_hexpand(True)
@@ -206,13 +219,18 @@ class Editor(Adw.Bin):
         self.canvas.connect("changed", self._on_changed)
         self.canvas.connect("page-changed", self._on_page_changed)
         self.canvas.connect("selection-changed", self._on_selection_changed)
+        self.canvas.connect("selection-drag", self._on_selection_drag)
 
         view = Adw.ToolbarView()
         self.header = self._build_header()
         view.add_top_bar(self.header)
         # Scrollable so that narrow windows and split view don't force the window wider.
-        view.add_top_bar(Gtk.ScrolledWindow(child=self._build_toolbar(), vscrollbar_policy=Gtk.PolicyType.NEVER,
-                                            propagate_natural_width=True, propagate_natural_height=True))
+        self.toolbar_scroller = Gtk.ScrolledWindow(vscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                   propagate_natural_width=True, propagate_natural_height=True)
+        view.add_top_bar(self.toolbar_scroller)
+        self.rec_banner = Adw.Banner(title="Aufnahme läuft …", button_label="Beenden und einfügen")
+        self.rec_banner.connect("button-clicked", lambda b: self.toggle_recording())
+        view.add_top_bar(self.rec_banner)
         view.set_top_bar_style(Adw.ToolbarStyle.RAISED)
 
         overlay = Gtk.Overlay()
@@ -231,6 +249,7 @@ class Editor(Adw.Bin):
         self.page_label.set_margin_bottom(14)
         self.page_label.set_can_target(False)
         overlay.add_overlay(self.page_label)
+        self._build_side_overlays(overlay)
         self.toast_overlay = Adw.ToastOverlay(child=overlay)
 
         self.split = Adw.OverlaySplitView()
@@ -241,12 +260,21 @@ class Editor(Adw.Bin):
         self.split.set_max_sidebar_width(220)
         self.split.bind_property("show-sidebar", self.sidebar_button, "active",
                                  GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
-        view.set_content(self.split)
+        # Drawing or Markdown notes ("MD"); in the sidebar layout the tool column sits on the left.
+        self.content_stack = Gtk.Stack(hexpand=True,
+                                       hhomogeneous=False, vhomogeneous=False)
+        self.content_stack.add_named(self.split, "draw")
+        self.content_stack.add_named(self._build_markdown_view(), "md")
+        self.side_holder = Adw.Bin(visible=False)
+        body = Gtk.Box()
+        body.append(self.side_holder)
+        body.append(self.content_stack)
+        view.set_content(body)
         self.set_child(view)
 
         self._build_selection_popover()
         self._install_actions()
-        self._select_tool(self.tools.tool)
+        self.apply_layout(settings.get("ui", "layout") or "classic")
         self._rebuild_sidebar()
         self._update_page_label()
 
@@ -274,22 +302,36 @@ class Editor(Adw.Bin):
         menu.append_section(None, sec)
         sec = Gio.Menu()
         sec.append("PDF einfügen…", "ed.insert-pdf")
+        sec.append("PowerPoint / Office einfügen…", "ed.insert-office")
         sec.append("Markdown einfügen…", "ed.insert-markdown")
         sec.append("Bild einfügen…", "ed.insert-image")
+        sec.append("Video einfügen…", "ed.insert-video")
+        sec.append("Sprachnotiz aufnehmen", "ed.record-voice")
+        sec.append("Formel einfügen…", "ed.insert-formula")
+        menu.append_section(None, sec)
+        sec = Gio.Menu()
+        sec.append("Lernkarten…", "ed.cards")
+        sec.append("Markdown-Notizen", "ed.markdown-view")
+        sec.append("Zusammen bearbeiten (Web-Link)…", "ed.collab")
         menu.append_section(None, sec)
         sec = Gio.Menu()
         sec.append("Geteilte Ansicht", "ed.split")
+        sec.append("Werkzeuge in der Seitenleiste", "ed.sidebar-layout")
         sec.append("Heft schließen", "ed.close-tab")
         menu.append_section(None, sec)
         sec = Gio.Menu()
         sec.append("Mit dem Finger zeichnen", "ed.finger-draw")
         sec.append("Umbenennen…", "ed.rename")
+        sec.append("Eigene Schrift erstellen…", "ed.font-creator")
         menu.append_section(None, sec)
         sec = Gio.Menu()
         sec.append("Als PDF exportieren…", "ed.export-pdf")
         sec.append("Als .goodnotes exportieren…", "ed.export-goodnotes")
+        sec.append("Als .wellnotes exportieren…", "ed.export-wellnotes")
+        sec.append("Lernzettel mit KI erstellen…", "ed.study-sheet")
         menu.append_section(None, sec)
-        more = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menü")
+        self.menu_model = menu
+        more =Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menü")
         hb.pack_end(more)
 
         hb.pack_end(Gtk.Button(icon_name="view-fullscreen-symbolic", tooltip_text="Vollbild (F11)",
@@ -328,45 +370,88 @@ class Editor(Adw.Bin):
         self.fs_end.append(self.fs_page)
         self.fs_end.append(Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Neue Seite",
                                       action_name="ed.add-page-after", css_classes=["flat"]))
-        outer.set_end_widget(self.fs_end)
+        end = Gtk.Box(spacing=4)
+        end.append(self.fs_end)
+        end.append(Gtk.Button(icon_name="wn-sidebar-symbolic", css_classes=["flat"], action_name="ed.sidebar-layout",
+                              tooltip_text="Werkzeuge in die Seitenleiste verschieben"))
+        outer.set_end_widget(end)
         bar = Gtk.Box(spacing=4)
         outer.set_center_widget(bar)
         self.tool_buttons = {}
-        group = None
-        for name, icon, tip in [("pen", "wn-pen-symbolic", "Stift (P)"),
-                                ("highlighter", "wn-highlighter-symbolic", "Textmarker (H)"),
-                                ("eraser", "wn-eraser-symbolic", "Radierer (E)"),
-                                ("shape", "wn-shapes-symbolic", "Formen (S)"),
-                                ("lasso", "wn-lasso-symbolic", "Lasso (L)"),
-                                ("text", "wn-text-symbolic", "Text (T)")]:
-            b = Gtk.ToggleButton(icon_name=icon, tooltip_text=tip, css_classes=["flat", "wn-tool"])
-            if group:
-                b.set_group(group)
-            group = group or b
-            b.connect("toggled", self._on_tool_toggled, name)
-            bar.append(b)
-            self.tool_buttons[name] = b
+        for name in ("pen", "highlighter", "eraser", "shape", "lasso", "text"):
+            bar.append(self._tool_button(name))
         bar.append(Gtk.Button(icon_name="wn-image-symbolic", tooltip_text="Bild einfügen",
                               css_classes=["flat", "wn-tool"], action_name="ed.insert-image"))
+        bar.append(Gtk.Button(label="∑", tooltip_text="Formel einfügen (Strg+M)",
+                              css_classes=["flat", "wn-tool"], action_name="ed.insert-formula"))
         bar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=6, margin_end=6))
-        self.options = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hhomogeneous=False,
-                                 interpolate_size=True)
-        self.options.add_named(self._color_width_options("pen", PEN_COLORS, styles=True), "pen")
-        self.options.add_named(self._color_width_options("highlighter", HL_COLORS), "highlighter")
-        self.options.add_named(self._color_width_options("shape", PEN_COLORS), "shape")
-        self.options.add_named(self._color_width_options("text", PEN_COLORS), "text")
-        self.options.add_named(self._eraser_options(), "eraser")
-        self.options.add_named(Gtk.Label(label="Elemente umkreisen, um sie auszuwählen",
-                                         css_classes=["dim-label"]), "lasso")
-        bar.append(self.options)
+        bar.append(self._options_stack(vertical=False))
         return outer
 
-    def _color_width_options(self, tool, colors, styles=False):
-        box = Gtk.Box(spacing=2)
+    TOOLS = {"pen": ("wn-pen-symbolic", "Stift (P)"), "highlighter": ("wn-highlighter-symbolic", "Textmarker (H)"),
+             "eraser": ("wn-eraser-symbolic", "Radierer (E)"), "shape": ("wn-shapes-symbolic", "Formen (S)"),
+             "lasso": ("wn-lasso-symbolic", "Lasso (L)"), "text": ("wn-text-symbolic", "Text (T)")}
+
+    def _tool_button(self, name):
+        icon, tip = self.TOOLS[name]
+        b = Gtk.ToggleButton(icon_name=icon, tooltip_text=tip, css_classes=["flat", "wn-tool"])
+        group = next(iter(self.tool_buttons.values()), None)
+        if group:
+            b.set_group(group)
+        b.connect("toggled", self._on_tool_toggled, name)
+        self.tool_buttons[name] = b
+        return b
+
+    def _mic_button(self):
+        b = Gtk.ToggleButton(icon_name="wn-mic-symbolic", css_classes=["flat", "wn-tool"],
+                             tooltip_text="Sprachnotiz aufnehmen (nochmal tippen beendet)",
+                             active=self.recorder is not None)
+        b.connect("toggled", lambda b: b.get_active() != (self.recorder is not None) and self.toggle_recording())
+        self.mic_button = b
+        return b
+
+    def _options_stack(self, vertical):
+        self.options = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hhomogeneous=False,
+                                 vhomogeneous=False, interpolate_size=True)
+        self.options.add_named(self._color_width_options("pen", PEN_COLORS, True, vertical), "pen")
+        self.options.add_named(self._color_width_options("highlighter", HL_COLORS, False, vertical), "highlighter")
+        self.options.add_named(self._color_width_options("shape", PEN_COLORS, False, vertical), "shape")
+        self.options.add_named(self._color_width_options("text", PEN_COLORS, False, vertical), "text")
+        self.options.add_named(self._eraser_options(vertical), "eraser")
+        self.options.add_named(Gtk.Label(label="Elemente umkreisen, um sie auszuwählen", wrap=True,
+                                         css_classes=["dim-label"]), "lasso")
+        return self.options
+
+    def _arrange(self, groups, vertical):
+        """Lay out groups of option widgets: in a row with separators (toolbar) or one group per
+        row (sidebar), where the colour group wraps."""
+        if not vertical:
+            box = Gtk.Box(spacing=2)
+            for k, group in enumerate(groups):
+                if k:
+                    box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4))
+                for w in group:
+                    box.append(w)
+            return box
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for group in groups:
+            if len(group) > 4:
+                row = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6,
+                                  min_children_per_line=4, column_spacing=2, row_spacing=2)
+            else:
+                row = Gtk.Box(spacing=2, css_classes=["linked"] if len(group) > 1 else [])
+            for w in group:
+                row.append(w)
+            box.append(row)
+        return box
+
+    def _color_width_options(self, tool, colors, styles=False, vertical=False):
         attr_color = {"pen": "pen_color", "highlighter": "hl_color", "shape": "shape_color",
                       "text": "text_color"}[tool]
+        groups = []
         if styles:
             sg = None
+            row = []
             for style, label, tip in [("fountain", "Füller", "Druckempfindlicher Füller"),
                                       ("ball", "Kuli", "Gleichmäßige Linienstärke")]:
                 b = Gtk.ToggleButton(label=label, tooltip_text=tip, css_classes=["flat", "wn-small"])
@@ -375,8 +460,8 @@ class Editor(Adw.Bin):
                 sg = sg or b
                 b.set_active(self.tools.pen_style == style)
                 b.connect("toggled", lambda b, s=style: b.get_active() and setattr(self.tools, "pen_style", s))
-                box.append(b)
-            box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4))
+                row.append(b)
+            groups.append(row)
         group = None
         current = getattr(self.tools, attr_color)
         swatches = []
@@ -387,7 +472,6 @@ class Editor(Adw.Bin):
             group = group or s
             s.set_active(tuple(c) == tuple(current))
             s.connect("toggled", self._on_swatch, attr_color)
-            box.append(s)
             swatches.append(s)
         custom = Swatch(current if tuple(current) not in [tuple(c) for c in colors] else (0.5, 0.5, 0.5, 1))
         custom.set_group(group)
@@ -398,21 +482,20 @@ class Editor(Adw.Bin):
         custom.add_controller(click)
         custom.connect("clicked", lambda s: s.get_active() and s.color == (0.5, 0.5, 0.5, 1)
                        and self._choose_color(s, attr_color))
-        box.append(custom)
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4))
-        box.append(SizeControl(self.tools, tool))
+        groups.append(swatches + [custom])
+        groups.append([SizeControl(self.tools, tool)])
         if tool == "text":
             lines = Gtk.ToggleButton(label="Auf Linien", css_classes=["flat", "wn-small"],
-                                     tooltip_text="Text auf den Linien bzw. Kästchen des Papiers schreiben",
+                                     tooltip_text="Text auf den Linien bzw. Kästchen des Papiers schreiben; "
+                                                  "große Schrift nimmt mehrere Zeilen ein",
                                      active=self.tools.text_on_lines)
             lines.connect("toggled", lambda b: setattr(self.tools, "text_on_lines", b.get_active()))
-            box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4))
-            box.append(lines)
-        return box
+            groups.append([lines])
+        return self._arrange(groups, vertical)
 
-    def _eraser_options(self):
-        box = Gtk.Box(spacing=2)
+    def _eraser_options(self, vertical=False):
         g = None
+        row = []
         for precise, label in [(False, "Ganzer Strich"), (True, "Präzise")]:
             b = Gtk.ToggleButton(label=label, css_classes=["flat", "wn-small"])
             if g:
@@ -420,10 +503,8 @@ class Editor(Adw.Bin):
             g = g or b
             b.set_active(self.tools.eraser_precise == precise)
             b.connect("toggled", lambda b, p=precise: b.get_active() and setattr(self.tools, "eraser_precise", p))
-            box.append(b)
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4))
-        box.append(SizeControl(self.tools, "eraser"))
-        return box
+            row.append(b)
+        return self._arrange([row, [SizeControl(self.tools, "eraser")]], vertical)
 
     def _on_swatch(self, s, attr):
         if s.get_active():
@@ -464,6 +545,14 @@ class Editor(Adw.Bin):
                                   ("user-trash-symbolic", "Löschen", "ed.delete")]:
             box.append(Gtk.Button(icon_name=icon, tooltip_text=tip, action_name=action, css_classes=["flat"]))
         box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4))
+        self.formula_btn = Gtk.Button(label="∑ bearbeiten", tooltip_text="Formel bearbeiten",
+                                      action_name="ed.edit-formula", css_classes=["flat"], visible=False)
+        box.append(self.formula_btn)
+        self.play_btn = Gtk.Button(label="▶ Abspielen", tooltip_text="Video oder Sprachnotiz abspielen",
+                                   action_name="ed.play-media", css_classes=["flat"], visible=False)
+        box.append(self.play_btn)
+        box.append(Gtk.Button(label="Lernkarte", tooltip_text="Auswahl als Vorderseite einer Lernkarte",
+                              action_name="ed.card-from-selection", css_classes=["flat"]))
         for c in PEN_COLORS:
             s = Gtk.Button(css_classes=["flat", "wn-swatch"], tooltip_text="Farbe ändern")
             da = Gtk.DrawingArea(content_width=20, content_height=20)
@@ -479,6 +568,184 @@ class Editor(Adw.Bin):
             box.append(s)
         pop.set_child(box)
         self.sel_popover = pop
+
+    # ------------------------------------------------------------------
+    # layouts: classic toolbar on top, or the tool column on the left ("Seitenleiste")
+
+    def apply_layout(self, layout):
+        if layout == self.layout:
+            return
+        if self.canvas._text_editor:
+            self.canvas.commit_text()
+        self.layout = layout
+        self.tool_buttons = {}
+        sidebar = layout == "sidebar"
+        if sidebar:
+            self.toolbar_scroller.set_child(None)
+            self.fs_start = self.fs_end = self.fs_page = None
+            self.side_holder.set_child(self._build_side_panel())
+        else:
+            self.side_holder.set_child(None)
+            self.toolbar_scroller.set_child(self._build_toolbar())
+        self.toolbar_scroller.set_visible(not sidebar)
+        self.side_holder.set_visible(sidebar)
+        self.side_top.set_visible(sidebar)
+        self.side_end.set_visible(sidebar)
+        self.on_fullscreen_changed(self.window.is_fullscreen())
+        self.actions.lookup_action("sidebar-layout").set_state(GLib.Variant.new_boolean(sidebar))
+        self.tool_buttons[self.tools.tool].set_active(True)
+        self.options.set_visible_child_name(self.tools.tool)
+        self._update_page_label()
+
+    def set_window_buttons(self, start, end):
+        """Window buttons only on the outer edges (split view): header bar and sidebar overlay."""
+        self.header.set_show_start_title_buttons(start)
+        self.header.set_show_end_title_buttons(end)
+        self.window_controls.set_visible(end)
+
+    def _build_side_overlays(self, overlay):
+        """Sidebar layout has no header bar: the title (to move the window) top left, and the
+        page overview, menu and window buttons top right of the page."""
+        self.side_title = Gtk.Label(css_classes=["wn-side-title"], ellipsize=3, max_width_chars=50)
+        self.side_top = Gtk.WindowHandle(child=self.side_title, halign=Gtk.Align.START, valign=Gtk.Align.START,
+                                         margin_top=8, margin_start=8, visible=False)
+        overlay.add_overlay(self.side_top)
+        box = Gtk.Box(spacing=4, css_classes=["wn-side-controls"])
+        pages = Gtk.ToggleButton(icon_name="view-grid-symbolic", tooltip_text="Seitenübersicht", css_classes=["flat"])
+        self.sidebar_button.bind_property("active", pages, "active",
+                                          GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
+        box.append(pages)
+        box.append(Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Neue Seite", css_classes=["flat"],
+                              action_name="ed.add-page-after"))
+        box.append(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=self.menu_model, tooltip_text="Menü",
+                                  css_classes=["flat"]))
+        self.window_controls = Gtk.WindowControls(side=Gtk.PackType.END)
+        box.append(self.window_controls)
+        self.side_end = Gtk.WindowHandle(child=box, halign=Gtk.Align.END, valign=Gtk.Align.START, margin_top=8,
+                                         margin_end=8, visible=False)
+        overlay.add_overlay(self.side_end)
+
+    def _build_side_panel(self):
+        """The tool column from the sketch: home/export, tools in rows of three, the settings of
+        the chosen tool, and at the bottom split view, Markdown and "move to the top"."""
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, css_classes=["wn-side-panel"],
+                        width_request=200)
+
+        def row(*widgets):
+            r = Gtk.Box(homogeneous=True, spacing=2)
+            for w in widgets:
+                r.append(w)
+            return r
+
+        export = Gio.Menu()
+        export.append("Als PDF…", "ed.export-pdf")
+        export.append("Als .goodnotes…", "ed.export-goodnotes")
+        export.append("Als .wellnotes…", "ed.export-wellnotes")
+        export.append("Web-Link zum Zusammenarbeiten…", "ed.collab")
+        panel.append(row(
+            Gtk.Button(icon_name="go-home-symbolic", tooltip_text="Bibliothek (Alt+←)", action_name="ed.back",
+                       css_classes=["flat", "wn-tool"]),
+            Gtk.MenuButton(icon_name="document-send-symbolic", tooltip_text="Exportieren und teilen",
+                           menu_model=export, css_classes=["flat", "wn-tool"])))
+        panel.append(Gtk.Separator())
+        panel.append(row(self._tool_button("pen"), self._tool_button("eraser"), self._tool_button("highlighter")))
+        panel.append(row(self._tool_button("text"),
+                         Gtk.Button(icon_name="wn-image-symbolic", tooltip_text="Bild einfügen",
+                                    css_classes=["flat", "wn-tool"], action_name="ed.insert-image"),
+                         self._tool_button("lasso")))
+        panel.append(row(self._tool_button("shape"),
+                         Gtk.Button(label="∑", tooltip_text="Formel einfügen (Strg+M)",
+                                    css_classes=["flat", "wn-tool"], action_name="ed.insert-formula"),
+                         self._mic_button()))
+        panel.append(Gtk.Separator())
+        panel.append(Gtk.ScrolledWindow(child=self._options_stack(vertical=True), vexpand=True,
+                                        hscrollbar_policy=Gtk.PolicyType.NEVER))
+        undo = row(Gtk.Button(icon_name="edit-undo-symbolic", tooltip_text="Rückgängig (Strg+Z)",
+                              action_name="ed.undo", css_classes=["flat"]),
+                   Gtk.Button(icon_name="edit-redo-symbolic", tooltip_text="Wiederholen (Strg+Umschalt+Z)",
+                              action_name="ed.redo", css_classes=["flat"]),
+                   Gtk.Button(icon_name="zoom-fit-best-symbolic", tooltip_text="An Breite anpassen (Strg+0)",
+                              action_name="ed.zoom-fit", css_classes=["flat"]))
+        panel.append(undo)
+        panel.append(Gtk.Separator())
+        self.md_toggle = Gtk.ToggleButton(label="MD", tooltip_text="Zwischen Markdown-Notizen und Zeichnen "
+                                                                   "wechseln (Strg+Umschalt+M)",
+                                          css_classes=["flat", "wn-tool"], action_name="ed.markdown-view")
+        panel.append(row(
+            Gtk.Button(icon_name="view-dual-symbolic", tooltip_text="Geteilte Ansicht (Strg+\\)",
+                       action_name="ed.split", css_classes=["flat", "wn-tool"]),
+            self.md_toggle,
+            Gtk.Button(icon_name="go-top-symbolic", tooltip_text="Werkzeuge nach oben schieben",
+                       action_name="ed.sidebar-layout", css_classes=["flat", "wn-tool"])))
+        return panel
+
+    # ------------------------------------------------------------------
+    # Markdown notes ("MD")
+
+    def _build_markdown_view(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        bar = Gtk.Box(spacing=6, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
+        bar.append(Gtk.Label(label="Notizen (Markdown)", css_classes=["heading"], hexpand=True, xalign=0,
+                             ellipsize=3))
+        take = Gtk.Button(label="Aus Heft", css_classes=["flat"],
+                          tooltip_text="Getippten und erkannten Text aller Seiten unten anfügen")
+        take.connect("clicked", lambda b: self._notes_from_pages())
+        bar.append(take)
+        pages = Gtk.Button(label="Als Seiten", css_classes=["flat"],
+                           tooltip_text="Die Notizen gesetzt (mit Formeln) als neue Seiten einfügen")
+        pages.connect("clicked", lambda b: self._notes_as_pages())
+        bar.append(pages)
+        draw = Gtk.Button(label="Zeichnen", css_classes=["suggested-action"], action_name="ed.markdown-view")
+        bar.append(draw)
+        box.append(bar)
+        box.append(Gtk.Separator())
+        self.md_buffer = Gtk.TextBuffer()
+        self.md_buffer.set_text(self.doc.notes or "")
+        self.md_buffer.connect("changed", self._on_notes_changed)
+        view = Gtk.TextView(buffer=self.md_buffer, wrap_mode=Gtk.WrapMode.WORD_CHAR, monospace=True,
+                            top_margin=16, bottom_margin=16, left_margin=24, right_margin=24,
+                            css_classes=["wn-md-editor"])
+        self.md_view = view
+        box.append(Gtk.ScrolledWindow(child=view, vexpand=True))
+        return box
+
+    def _notes_text(self):
+        b = self.md_buffer
+        return b.get_text(b.get_start_iter(), b.get_end_iter(), False)
+
+    def _on_notes_changed(self, buf):
+        text = self._notes_text()
+        if text != self.doc.notes:
+            self.doc.notes = text
+            self.doc.dirty = True
+            self._change_counter += 1
+            self._schedule_save()
+
+    def show_markdown(self, on):
+        if self.canvas._text_editor:
+            self.canvas.commit_text()
+        self.content_stack.set_visible_child_name("md" if on else "draw")
+        self.actions.lookup_action("markdown-view").set_state(GLib.Variant.new_boolean(on))
+        (self.md_view if on else self.canvas).grab_focus()
+
+    def _notes_from_pages(self):
+        from . import wellformat
+        cfg = settings.get("ocr")
+        text, _ = wellformat.markdown_view(self.doc, self.canvas.res, cfg.get("lang") or ocr.DEFAULT_LANG,
+                                           pictures=False)
+        end = self.md_buffer.get_end_iter()
+        self.md_buffer.insert(end, ("\n\n" if self._notes_text().strip() else "") + text)
+
+    def _notes_as_pages(self):
+        text = self._notes_text().strip()
+        if not text:
+            self.toast("Die Notizen sind leer")
+            return
+        pos = len(self.doc.pages)
+        pages = fileformat.markdown_pages(self.doc, text, None)
+        self._structure_change(lambda: self.doc.pages.extend(pages), focus=pos)
+        self.show_markdown(False)
+        self.toast("%d Seite(n) angefügt" % len(pages))
 
     # ------------------------------------------------------------------
     # actions
@@ -509,8 +776,22 @@ class Editor(Adw.Bin):
         add("insert-markdown", lambda: self._pick_file("Markdown einfügen", ["text/markdown", "text/x-markdown",
                                                                               "text/plain"], self._insert_markdown))
         add("insert-image", lambda: self._pick_file("Bild einfügen", ["image/*"], self._insert_image))
+        add("insert-formula", self.insert_formula)
+        add("edit-formula", self.edit_formula)
+        add("insert-office", lambda: self._pick_file("PowerPoint oder Office-Datei einfügen", OFFICE_MIMES,
+                                                     self._insert_office, media.OFFICE_EXTS))
+        add("insert-video", lambda: self._pick_file("Video einfügen", ["video/*"], self._insert_video,
+                                                    media.VIDEO_EXTS))
+        add("record-voice", self.toggle_recording)
+        add("play-media", self.play_media)
+        add("cards", self.show_cards)
+        add("card-from-selection", self.card_from_selection)
+        add("collab", self.show_collab)
+        add("font-creator", self.font_creator)
+        add("export-wellnotes", self.export_wellnotes)
         add("export-pdf", self.export_pdf)
         add("export-goodnotes", self.export_goodnotes)
+        add("study-sheet", self.study_sheet)
         add("rename", self.rename)
         add("zoom-fit", self.canvas.zoom_fit)
         add("zoom-in", lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25))
@@ -533,6 +814,12 @@ class Editor(Adw.Bin):
             self.canvas._stylus_seen = False
         finger.connect("change-state", toggle_finger)
         group.add_action(finger)
+        md = Gio.SimpleAction.new_stateful("markdown-view", None, GLib.Variant.new_boolean(False))
+        md.connect("change-state", lambda a, v: self.show_markdown(v.get_boolean()))
+        group.add_action(md)
+        side = Gio.SimpleAction.new_stateful("sidebar-layout", None, GLib.Variant.new_boolean(False))
+        side.connect("change-state", lambda a, v: self.window.set_layout("sidebar" if v.get_boolean() else "classic"))
+        group.add_action(side)
         self.insert_action_group("ed", group)
 
         sc = Gtk.ShortcutController(scope=Gtk.ShortcutScope.MANAGED)
@@ -546,6 +833,7 @@ class Editor(Adw.Bin):
                               ("Page_Up", "prev-page"), ("<Control>s", "save"), ("<Control>e", "export-pdf"),
                               ("F11", "fullscreen"), ("<Alt>Left", "back"), ("<Control>t", "new-tab"),
                               ("<Control>w", "close-tab"), ("<Control>backslash", "split"),
+                              ("<Control>m", "insert-formula"), ("<Control><Shift>m", "markdown-view"),
                               ("p", "tool-pen"), ("h", "tool-highlighter"), ("e", "tool-eraser"),
                               ("s", "tool-shape"), ("l", "tool-lasso"), ("t", "tool-text")]:
             sc.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string(accel),
@@ -557,7 +845,7 @@ class Editor(Adw.Bin):
         self.actions.lookup_action("undo").set_enabled(bool(self.doc.undo_stack))
         self.actions.lookup_action("redo").set_enabled(bool(self.doc.redo_stack))
         has_sel = self.canvas.selection is not None
-        for n in ("cut", "copy", "duplicate", "delete"):
+        for n in ("cut", "copy", "duplicate", "delete", "card-from-selection"):
             self.actions.lookup_action(n).set_enabled(has_sel)
         self.actions.lookup_action("delete-page").set_enabled(len(self.doc.pages) > 1)
 
@@ -582,6 +870,8 @@ class Editor(Adw.Bin):
     # change tracking, saving
 
     def _on_changed(self, *a):
+        if self.collab:
+            self.collab.changed()
         self._change_counter += 1
         self._update_undo_actions()
         self._schedule_save()
@@ -605,6 +895,8 @@ class Editor(Adw.Bin):
             self.doc.modified
         snap.pages = [Page(p.width, p.height, p.background.copy(), list(p.elements), p.id) for p in self.doc.pages]
         snap.attachments = dict(self.doc.attachments)
+        snap.notes, snap.cards, snap.whiteboard = self.doc.notes, [dict(c) for c in self.doc.cards], \
+            self.doc.whiteboard
         if not hasattr(self.doc, "_gn_templates"):
             self.doc._gn_templates = {}
         snap._gn_templates = self.doc._gn_templates
@@ -634,8 +926,10 @@ class Editor(Adw.Bin):
             self._saving = False
             if err:
                 self.toast("Speichern fehlgeschlagen: %s" % err)
-            elif counter == self._change_counter:
-                self.doc.dirty = False
+            else:
+                self._after_save(snap)
+                if counter == self._change_counter:
+                    self.doc.dirty = False
             return False
 
         self._saving = True
@@ -650,6 +944,11 @@ class Editor(Adw.Bin):
         else:
             threading.Thread(target=work, daemon=True).start()
 
+    def _after_save(self, snap):
+        ocr_cfg = settings.get("ocr")
+        if ocr_cfg.get("enabled"):
+            ocr.schedule(snap, ocr_cfg.get("lang") or ocr.DEFAULT_LANG)
+
     def close(self):
         if self._closed:
             return
@@ -659,6 +958,12 @@ class Editor(Adw.Bin):
             self._save_id = 0
         if self.canvas._text_editor:
             self.canvas.commit_text()
+        if self.collab:
+            self.collab.stop()
+            self.collab = None
+        if self.recorder:
+            self.recorder.cancel()
+            self.recorder = None
         if self.doc.dirty:
             self.save(sync=True)
         self.window.on_editor_closed(self)
@@ -750,10 +1055,18 @@ class Editor(Adw.Bin):
         else:
             self.sel_popover.popdown()
 
+    def _on_selection_drag(self, canvas, dragging):
+        if dragging:
+            self.sel_popover.popdown()
+        elif canvas.selection:
+            GLib.idle_add(self._place_sel_popover)
+
     def _place_sel_popover(self):
-        if not self.canvas.selection:
+        if not self.canvas.selection or self.canvas._mode in ("move", "scale"):
             self.sel_popover.popdown()
             return False
+        self.formula_btn.set_visible(self._selected_formula() is not None)
+        self.play_btn.set_visible(self._selected_media() is not None)
         x0, y0, x1, y1 = self.canvas._selection_screen_box()
         r = Gdk.Rectangle()
         r.x, r.y = int((x0 + x1) / 2), int(max(0, y0 - 8))
@@ -779,16 +1092,19 @@ class Editor(Adw.Bin):
             self.window.fullscreen()
 
     def on_fullscreen_changed(self, fullscreen):
-        self.header.set_visible(not fullscreen)
-        self.fs_start.set_visible(fullscreen)
-        self.fs_end.set_visible(fullscreen)
+        self.header.set_visible(not fullscreen and self.layout == "classic")
+        if self.fs_start:
+            self.fs_start.set_visible(fullscreen)
+            self.fs_end.set_visible(fullscreen)
 
     def _update_page_label(self):
         n = len(self.doc.pages)
         i = self.canvas.current_page + 1
-        self.fs_page.set_label("%d / %d" % (i, n))
+        if self.fs_page:
+            self.fs_page.set_label("%d / %d" % (i, n))
         self.page_label.set_label("%d / %d" % (i, n))
         self.title_widget.set_subtitle("Seite %d von %d" % (i, n))
+        self.side_title.set_label("%s · Seite %d / %d" % (self.doc.title, i, n))
 
     def _structure_change(self, fn, focus=None):
         token = self.doc.begin(structure=True)
@@ -944,11 +1260,13 @@ class Editor(Adw.Bin):
     # ------------------------------------------------------------------
     # files
 
-    def _pick_file(self, title, mimes, cb):
+    def _pick_file(self, title, mimes, cb, suffixes=()):
         dlg = Gtk.FileDialog(title=title)
         f = Gtk.FileFilter()
         for m in mimes:
             f.add_mime_type(m)
+        for suffix in suffixes:
+            f.add_suffix(suffix.lstrip("."))
         if "text/markdown" in mimes:
             for pat in ("*.md", "*.markdown"):
                 f.add_pattern(pat)
@@ -986,6 +1304,44 @@ class Editor(Adw.Bin):
         page = self.canvas.selection["page"] if self.canvas.selection else None
         if page:
             self.canvas.select(page, self.canvas.selection["ids"])
+
+    # ------------------------------------------------------------------
+    # formulas (LaTeX rendered to an image that remembers its source)
+
+    def _selected_formula(self):
+        els = self.canvas.selected_elements()
+        if len(els) == 1 and els[0].kind == "image" and els[0].tex:
+            return els[0]
+        return None
+
+    def insert_formula(self):
+        FormulaDialog("", lambda tex: self._place_formula(tex)).present(self.window)
+
+    def edit_formula(self):
+        el = self._selected_formula()
+        if el:
+            FormulaDialog(el.tex, lambda tex: self._place_formula(tex, el), title="Formel bearbeiten",
+                          button="Übernehmen").present(self.window)
+
+    def _place_formula(self, tex, existing=None):
+        from . import mathrender
+        try:
+            data, w, h = mathrender.png(tex, FORMULA_SIZE)
+        except Exception as e:
+            self.toast("Formel konnte nicht gesetzt werden: %s" % e)
+            return
+        att = self.doc.add_attachment(data)
+        if existing is None:
+            self.canvas.insert_formula(att, tex, w, h)
+            return
+        page = self.canvas.selection["page"]
+        new = Image(att, existing.x, existing.y, existing.w, existing.w * h / w, eid=existing.id, tex=tex)
+        self.canvas.replace_elements(page, {existing.id: new})
+        self.canvas.select(page, {new.id})
+
+    def study_sheet(self):
+        self.save()
+        self.window.library.study_sheet(self.doc.path)
 
     def export_pdf(self):
         dlg = Gtk.FileDialog(title="Als PDF exportieren", initial_name=self.doc.title + ".pdf")
@@ -1038,3 +1394,210 @@ class Editor(Adw.Bin):
                 self._schedule_save()
         dlg.connect("response", resp)
         dlg.present(self.window)
+
+    # ------------------------------------------------------------------
+    # videos, voice notes, office documents
+
+    def _selected_media(self):
+        els = self.canvas.selected_elements()
+        if len(els) == 1 and els[0].kind == "image" and els[0].media:
+            return els[0]
+        return None
+
+    def _view_center(self, page):
+        i = self.canvas.page_index(page)
+        _, cx, cy = self.canvas.to_page(self.canvas.get_width() / 2, self.canvas.get_height() / 2, index=i)
+        return min(max(cx, 0), page.width), min(max(cy, 0), page.height)
+
+    def _place_media(self, data, name, media_type, seconds=None):
+        page = self.doc.pages[self.canvas.current_page]
+        cx, cy = self._view_center(page)
+        el = fileformat.media_image(self.doc, data, name, media_type, page, cx, cy, seconds)
+        self.canvas.add_elements(page, [el])
+        self._select_tool("lasso")
+        self.canvas.select(page, {el.id})
+
+    def _insert_video(self, path):
+        with open(path, "rb") as f:
+            data = f.read()
+        self._place_media(data, os.path.basename(path), media.media_type_for(path) or "video")
+
+    def _insert_office(self, path):
+        self.toast("„%s“ wird umgewandelt …" % os.path.basename(path))
+
+        def work():
+            try:
+                pdf = media.office_to_pdf(path)
+                GLib.idle_add(done, pdf, None)
+            except Exception as e:
+                GLib.idle_add(done, None, e)
+
+        def done(pdf, err):
+            if err:
+                self.toast("Umwandlung fehlgeschlagen: %s" % err)
+            elif not self._closed:
+                self.insert_pages(fileformat.pdf_pages(self.doc, pdf))
+            return False
+        threading.Thread(target=work, daemon=True).start()
+
+    def toggle_recording(self):
+        """Start a voice note, or stop it and put it on the page."""
+        if self.recorder is None:
+            try:
+                self.recorder = media.Recorder()
+                self.recorder.start()
+            except Exception as e:
+                self.recorder = None
+                self.toast("Aufnahme nicht möglich: %s" % e)
+            else:
+                self._rec_started = GLib.get_monotonic_time()
+            self._show_recording()
+            return
+        rec, self.recorder = self.recorder, None
+        self._show_recording()
+        seconds = (GLib.get_monotonic_time() - self._rec_started) / 1e6
+        try:
+            data = rec.stop()
+        except Exception as e:
+            self.toast("Aufnahme fehlgeschlagen: %s" % e)
+            return
+        if len(data) < 200:
+            self.toast("Die Aufnahme ist leer")
+            return
+        import time
+        self._place_media(data, time.strftime("Sprachnotiz %d.%m.%Y %H-%M.ogg"), "audio", seconds)
+
+    def _show_recording(self):
+        on = self.recorder is not None
+        self.rec_banner.set_revealed(on)
+        b = getattr(self, "mic_button", None)
+        if b is not None and b.get_root() is not None:
+            b.set_active(on)
+            (b.add_css_class if on else b.remove_css_class)("wn-recording")
+
+    def play_media(self):
+        el = self._selected_media()
+        if el is None or el.media not in self.doc.attachments:
+            return
+        path = media.temp_media_file(self.doc.attachments[el.media], el.name or "media")
+        video = Gtk.Video(file=Gio.File.new_for_path(path), autoplay=True, vexpand=True, hexpand=True)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        tv.set_content(video)
+        audio = el.media_type == "audio"
+        dlg = Adw.Dialog(title=el.name or ("Sprachnotiz" if audio else "Video"), child=tv,
+                         content_width=420 if audio else 900, content_height=160 if audio else 560)
+        dlg.connect("closed", lambda d: video.get_media_stream() and video.get_media_stream().pause())
+        dlg.present(self.window)
+
+    # ------------------------------------------------------------------
+    # flashcards
+
+    def _cards_changed(self):
+        self.doc.dirty = True
+        self._change_counter += 1
+        self._schedule_save()
+
+    def show_cards(self, image=None):
+        from .cards import CardsDialog
+        dlg = CardsDialog(self.doc, self._cards_changed, on_ai=self._ai_cards)
+        dlg.present(self.window)
+        if image:
+            dlg.edit(None, image=image)
+        return dlg
+
+    def card_from_selection(self):
+        els = self.canvas.selected_elements()
+        if not els:
+            return
+        png = render.elements_png(els, self.canvas.res)
+        att = self.doc.add_attachment(png)
+        self.canvas.clear_selection()
+        self.show_cards(image=att)
+
+    def _ai_cards(self, dlg):
+        from . import ai
+        from .dialogs import StudySheetDialog
+        cfg = ai.load_config()
+        has_key = {p: bool(ai.api_key(p)) for p in ai.PROVIDERS}
+
+        def start(cfg, key):
+            if key:
+                try:
+                    ai.save_api_key(cfg.provider, key)
+                except Exception as e:
+                    self.toast("Schlüssel konnte nicht gespeichert werden: %s" % e)
+            key = key or ai.api_key(cfg.provider)
+            if ai.needs_key(cfg.provider) and not key:
+                dlg.toasts.add_toast(Adw.Toast(title="Kein API-Schlüssel angegeben"))
+                return
+            ai.save_config(cfg)
+            snap = self._snapshot()
+            dlg.toasts.add_toast(Adw.Toast(title="Lernkarten werden erstellt … (kann etwas dauern)"))
+
+            def work():
+                try:
+                    GLib.idle_add(done, ai.flashcards(snap, cfg, key), None)
+                except Exception as e:
+                    GLib.idle_add(done, None, e)
+
+            def done(cards, err):
+                if err:
+                    dlg.toasts.add_toast(Adw.Toast(title="Lernkarten fehlgeschlagen: %s" % err, timeout=6))
+                else:
+                    dlg.add_cards(cards)
+                return False
+            threading.Thread(target=work, daemon=True).start()
+        StudySheetDialog(self.doc.title, cfg, has_key, start, dialog_title="Lernkarten mit KI",
+                         description="„%s“ wird an den gewählten Dienst gesendet, der daraus Lernkarten mit "
+                                     "Frage und Antwort erstellt. Mit Ollama bleibt alles auf diesem Rechner."
+                                     % self.doc.title).present(self.window)
+
+    # ------------------------------------------------------------------
+    # editing together, own font, .wellnotes
+
+    def show_collab(self):
+        from .dialogs import CollabDialog
+        CollabDialog(self).present(self.window)
+
+    def start_collab(self):
+        from .collab import CollabSession
+        if self.collab is None:
+            self.collab = CollabSession(self)
+            self.collab.start()
+        return self.collab
+
+    def stop_collab(self):
+        if self.collab:
+            self.collab.stop()
+            self.collab = None
+
+    def font_creator(self):
+        from .fontdialog import FontCreatorDialog
+
+        def installed(family):
+            settings.put("fonts", "text", family)
+            self.tools.text_font = family
+        FontCreatorDialog(self.window, installed).present(self.window)
+
+    def export_wellnotes(self):
+        from . import wellformat
+        dlg = Gtk.FileDialog(title="Als .wellnotes exportieren", initial_name=self.doc.title + wellformat.EXT)
+
+        def done(d, res):
+            try:
+                path = d.save_finish(res).get_path()
+            except GLib.Error:
+                return
+            snap = self._snapshot()
+            lang = settings.get("ocr").get("lang") or ocr.DEFAULT_LANG
+
+            def work():
+                try:
+                    wellformat.export_doc(snap, path, render.ResourceCache(snap), lang)
+                    GLib.idle_add(lambda: self.toast("Exportiert") and False)
+                except Exception as e:
+                    msg = "Export fehlgeschlagen: %s" % e
+                    GLib.idle_add(lambda: self.toast(msg) and False)
+            threading.Thread(target=work, daemon=True).start()
+        dlg.save(self.window, None, done)

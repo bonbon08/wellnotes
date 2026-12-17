@@ -19,7 +19,14 @@
 | `sync.py` | Sync-Engine (Zustandsdatei, Konflikte) und Backends: WebDAV, Google Drive, Ordner | `SyncManager`, `run_sync()`, `FolderBackend`, `WebDavBackend`, `GoogleDriveBackend` |
 | `settings.py` | `settings.json` und Schlüsselbund (libsecret) | `load()`, `save()`, `get()`, `put()`, `store_secret()`, `lookup_secret()` |
 | `prefs.py` | Einstellungsdialog (Bibliothek, Synchronisation) | `PreferencesDialog` |
-| `dialogs.py` | Neues Notizbuch, Papiervorlage | `NewNotebookDialog`, `PaperDialog`, `PaperChooser` |
+| `dialogs.py` | Neues Notizbuch (auch Whiteboard), Papiervorlage, Formel, KI-Dialog, Web-Link-Freigabe | `NewNotebookDialog`, `PaperDialog`, `PaperChooser`, `FormulaDialog`, `StudySheetDialog`, `CollabDialog` |
+| `media.py` | Videos und Sprachnotizen (Vorschaubilder, Aufnahme mit GStreamer), Office → PDF (LibreOffice) | `video_poster()`, `audio_poster()`, `Recorder`, `office_to_pdf()` |
+| `cards.py` | Lernkarten: Karteikasten-Logik und Dialog | `CardsDialog`, `new_card()`, `answer()`, `due_cards()` |
+| `fontmaker.py` | Eigene Schrift: Striche → TrueType (fontTools), Projekte speichern | `build_font()`, `install()`, `outline()` |
+| `fontdialog.py` | Dialog zum Zeichnen der Buchstaben | `FontCreatorDialog`, `GlyphPad` |
+| `collab.py` + `web/collab.html` | Web-Link zum gemeinsamen Bearbeiten: HTTP-Server (Standardbibliothek), Long-Polling, Browser-Oberfläche | `CollabSession` |
+| `wellformat.py` | `.wellnotes`-Paket (Export/Import), Textansicht mit ASCII-Bildern | `export_doc()`, `import_doc()`, `markdown_view()`, `ascii_art()` |
+| `pageimages.py` | Seiten als PNG für den MCP-Server (auch als eigener Prozess) | `render_pages()` |
 | `__init__.py` | Paket-Marker, Version | `__version__` |
 
 ## 2. Android-App (`mobile/lib/`)

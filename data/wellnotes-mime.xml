@@ -6,4 +6,10 @@
     <glob pattern="*.goodnotes"/>
     <icon name="io.github.wellnotes.WellNotes"/>
   </mime-type>
+  <mime-type type="application/x-wellnotes">
+    <comment>WellNotes-Paket (Notizbuch mit PDF, Text, Notizen und Sprachnotizen)</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.wellnotes"/>
+    <icon name="io.github.wellnotes.WellNotes"/>
+  </mime-type>
 </mime-info>

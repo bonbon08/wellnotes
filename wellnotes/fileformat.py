@@ -72,6 +72,12 @@ def from_goodnotes(g):
     return doc
 
 
+def _is_plain_pdf_page(page):
+    """A PDF page without text boxes: its background is exactly the original PDF page."""
+    bg = page.background
+    return bg.kind == "pdf" and bool(bg.att) and not any(e.kind == "text" for e in page.elements)
+
+
 def _template_key(page):
     texts = tuple((t.text, t.x, t.y, t.w, t.size, tuple(t.color), t.font) for t in page.elements if t.kind == "text")
     bg = page.background
@@ -89,17 +95,28 @@ def save(doc, path, res=None):
         for e in p.elements:
             if e.kind == "image":
                 used.add(e.att)
+                if e.media:
+                    used.add(e.media)
+    for card in doc.cards:
+        if card.get("image"):
+            used.add(card["image"])
     atts = {k: v for k, v in doc.attachments.items() if k in used}
 
     gn_atts = dict(atts)
     gn_pages = []
     for p in doc.pages:
-        key = _template_key(p)
-        if key not in doc._gn_templates:
-            doc._gn_templates[key] = (_att_id(key), page_template_pdf(p, res))
-        tid, data = doc._gn_templates[key]
-        gn_atts[tid] = data
         els = []
+        if _is_plain_pdf_page(p):
+            # Untouched PDF page: point GoodNotes at the original PDF instead of
+            # re-drawing every page into its own template (slow and roughly doubles the size).
+            tid, tpage = p.background.att, p.background.index + 1
+        else:
+            key = _template_key(p)
+            if key not in doc._gn_templates:
+                doc._gn_templates[key] = (_att_id(key), page_template_pdf(p, res))
+            tid, data = doc._gn_templates[key]
+            gn_atts[tid] = data
+            tpage = 1
         for e in p.elements:
             if e.kind == "stroke":
                 color = tuple(e.color)
@@ -112,7 +129,7 @@ def save(doc, path, res=None):
                 els.append({"kind": "stroke", "points": e.points, "width": width, "color": color})
             elif e.kind == "image":
                 els.append({"kind": "image", "att": e.att, "x": e.x, "y": e.y, "w": e.w, "h": e.h})
-        gn_pages.append({"width": p.width, "height": p.height, "template_att": tid, "template_page": 1,
+        gn_pages.append({"width": p.width, "height": p.height, "template_att": tid, "template_page": tpage,
                          "paper": p.background.color + (1,), "elements": els})
 
     thumb = thumbnail_jpeg(doc.pages[0], res) if doc.pages else None
@@ -125,7 +142,7 @@ def save(doc, path, res=None):
             written = set(z.namelist())
             for k, v in atts.items():
                 if "attachments/" + k not in written:
-                    z.writestr("attachments/" + k, v)
+                    z.writestr("attachments/" + k, v, compress_type=zipfile.ZIP_STORED)
             meta = doc.to_json()
             meta["gn_signature"] = hashlib.sha1(events).hexdigest()
             meta["attachments"] = sorted(atts)
@@ -169,11 +186,15 @@ def read_cover_color(path):
 # new documents and imports
 
 
-def new_notebook(title, size="a4", paper="lined", color="white", cover=None):
+WHITEBOARD_SIZE = (2600.0, 1700.0)
+
+
+def new_notebook(title, size="a4", paper="lined", color="white", cover=None, whiteboard=False):
     doc = Document(title)
     if cover:
         doc.cover = cover
-    w, h = PAGE_SIZES.get(size, PAGE_SIZES["a4"])
+    w, h = WHITEBOARD_SIZE if whiteboard else PAGE_SIZES.get(size, PAGE_SIZES["a4"])
+    doc.whiteboard = whiteboard
     doc.pages.append(Page(w, h, Background(paper, PAPER_COLORS.get(color, (1, 1, 1)))))
     return doc
 
@@ -212,6 +233,25 @@ def fit_image(att, iw, ih, page, cx=None, cy=None, max_frac=0.8):
     return Image(att, cx - w / 2, cy - h / 2, w, h)
 
 
+def media_image(doc, data, name, media_type, page, cx=None, cy=None, seconds=None):
+    """An image element that plays a video or voice note: poster picture plus the media attachment."""
+    from . import media
+    if media_type == "video":
+        path = media.temp_media_file(data, name)
+        poster = media.video_poster(path, name)
+    else:
+        if seconds is None:
+            seconds = media.duration(media.temp_media_file(data, name))
+        poster = media.audio_poster(name, seconds)
+    import cairo
+    import io
+    surf = cairo.ImageSurface.create_from_png(io.BytesIO(poster))
+    el = fit_image(doc.add_attachment(poster), surf.get_width(), surf.get_height(), page, cx, cy,
+                   max_frac=0.6 if media_type == "video" else 0.45)
+    el.media, el.media_type, el.name = doc.add_attachment(data), media_type, name
+    return el
+
+
 def markdown_pages(doc, text, base_dir=None, size="a4", resolver=None):
     """Typeset Markdown into pages; PDFs embedded with ``![[file.pdf]]`` follow as extra pages."""
     from .markdown import typeset_pdf
@@ -229,14 +269,25 @@ def markdown_pages(doc, text, base_dir=None, size="a4", resolver=None):
 
 
 def import_file(path):
-    """Create a Document from an importable file (PDF, Markdown, image)."""
+    """Create a Document from an importable file (PDF, Markdown, image, office document, video, audio)."""
+    from . import media
     ext = os.path.splitext(path)[1].lower()
     title = title_from_path(path)
+    if ext == ".wellnotes":
+        from . import wellformat
+        return wellformat.import_doc(path)
     with open(path, "rb") as f:
         data = f.read()
     doc = Document(title)
     if ext == ".pdf":
         doc.pages = pdf_pages(doc, data)
+    elif ext in media.OFFICE_EXTS:
+        doc.pages = pdf_pages(doc, media.office_to_pdf(path))
+    elif media.media_type_for(path):
+        w, h = PAGE_SIZES["a4"]
+        page = Page(w, h, Background("blank"))
+        page.elements.append(media_image(doc, data, os.path.basename(path), media.media_type_for(path), page))
+        doc.pages = [page]
     elif ext in (".md", ".markdown", ".mdown", ".mkd"):
         doc.pages = markdown_pages(doc, data.decode("utf-8", "replace"), os.path.dirname(path))
     else:

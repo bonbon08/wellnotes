@@ -1,4 +1,4 @@
-"""Preferences: library location and synchronisation (Nextcloud, Google Drive, folder)."""
+"""Preferences: library, fonts, handwriting recognition, MCP access and synchronisation."""
 
 import os
 import threading
@@ -9,7 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
-from . import settings, sync  # noqa: E402
+from . import fonts, ocr, settings, sync  # noqa: E402
 
 PROVIDERS = [("none", "Aus"), ("nextcloud", "Nextcloud / WebDAV"), ("gdrive", "Google Drive"),
              ("folder", "Ordner (z. B. Sync-Client)")]
@@ -39,6 +39,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.lib_row.add_suffix(b)
         g.add(self.lib_row)
         page.add(g)
+        page.add(self._ui_group())
+        page.add(self._fonts_group())
+        page.add(self._ocr_group())
+        page.add(self._mcp_group())
         return page
 
     def _set_library(self, path):
@@ -58,6 +62,154 @@ class PreferencesDialog(Adw.PreferencesDialog):
             if f and f.get_path():
                 cb(f.get_path())
         dlg.select_folder(self.window, None, done)
+
+    # -- layout
+
+    def _ui_group(self):
+        g = Adw.PreferencesGroup(title="Bedienung")
+        row = Adw.SwitchRow(title="Werkzeuge in der Seitenleiste",
+                            subtitle="Werkzeugspalte links statt Leiste oben; mehr Platz für die Seite",
+                            active=settings.get("ui", "layout") == "sidebar")
+        row.connect("notify::active", lambda r, *a: self.window.set_layout("sidebar" if r.get_active()
+                                                                           else "classic"))
+        g.add(row)
+        return g
+
+    # -- fonts
+
+    def _fonts_group(self):
+        g = Adw.PreferencesGroup(title="Schrift",
+                                 description="Schriftarten (.ttf oder .otf) für Textfelder. "
+                                             "Nach dem Installieren erscheinen sie in der Liste.")
+        self.font_group = g
+        self.font_row = Adw.ComboRow(title="Standardschrift für neue Textfelder")
+        self.font_row.connect("notify::selected", self._on_font_selected)
+        g.add(self.font_row)
+        add = Adw.ActionRow(title="Schrift installieren…", subtitle="Wird in den Schriftordner von WellNotes kopiert")
+        b = Gtk.Button(icon_name="list-add-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                       tooltip_text="Schriftdatei wählen")
+        b.connect("clicked", lambda *a: self._install_font_dialog())
+        add.add_suffix(b)
+        g.add(add)
+        make = Adw.ActionRow(title="Eigene Schrift erstellen…", subtitle="Buchstaben mit dem Stift zeichnen, "
+                                                                          "als Schrift installieren oder exportieren",
+                             activatable=True)
+        make.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        make.connect("activated", lambda r: self._font_creator())
+        g.add(make)
+        self.font_rows = []
+        self._font_sync = False
+        self._refresh_fonts()
+        return g
+
+    def _refresh_fonts(self):
+        installed = fonts.installed()
+        current = settings.get("fonts").get("text") or "Sans"
+        names = list(fonts.BUILTIN) + sorted({f["family"] for f in installed} - set(fonts.BUILTIN))
+        if current not in names:
+            names.append(current)
+        self.font_names = names
+        self._font_sync = True
+        self.font_row.set_model(Gtk.StringList.new(names))
+        self.font_row.set_selected(names.index(current))
+        self._font_sync = False
+        for row in self.font_rows:
+            self.font_group.remove(row)
+        self.font_rows = []
+        for f in installed:
+            row = Adw.ActionRow(title=f["family"], subtitle=f["file"])
+            b = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                           tooltip_text="Schrift entfernen")
+            b.connect("clicked", lambda _b, fam=f["family"], name=f["file"]: self._remove_font(fam, name))
+            row.add_suffix(b)
+            self.font_group.add(row)
+            self.font_rows.append(row)
+
+    def _font_creator(self):
+        from .fontdialog import FontCreatorDialog
+
+        def installed(family):
+            settings.put("fonts", "text", family)
+            self.window.tools.text_font = family
+            self._refresh_fonts()
+        FontCreatorDialog(self.window, installed).present(self)
+
+    def _on_font_selected(self, row, *a):
+        if self._font_sync:
+            return
+        name = self.font_names[row.get_selected()]
+        settings.put("fonts", "text", name)
+        self.window.tools.text_font = name
+
+    def _install_font_dialog(self):
+        dlg = Gtk.FileDialog(title="Schriftdatei wählen")
+        flt = Gtk.FileFilter(name="Schriften (.ttf, .otf)")
+        flt.add_suffix("ttf")
+        flt.add_suffix("otf")
+        dlg.set_default_filter(flt)
+
+        def done(d, res):
+            try:
+                f = d.open_finish(res)
+            except GLib.Error:
+                return
+            path = f.get_path() if f else None
+            if not path:
+                return
+            try:
+                family = fonts.install(path)
+            except (OSError, ValueError) as e:
+                self.add_toast(Adw.Toast(title="Schrift konnte nicht installiert werden: %s" % e))
+                return
+            settings.put("fonts", "text", family)
+            self.window.tools.text_font = family
+            self._refresh_fonts()
+            self.add_toast(Adw.Toast(title="%s installiert" % family))
+        dlg.open(self.window, None, done)
+
+    def _remove_font(self, family, file_name):
+        fonts.remove(file_name)
+        if settings.get("fonts").get("text") == family:
+            settings.put("fonts", "text", "Sans")
+            self.window.tools.text_font = "Sans"
+        self._refresh_fonts()
+
+    # -- handwriting recognition
+
+    def _ocr_group(self):
+        cfg = settings.get("ocr")
+        g = Adw.PreferencesGroup(title="Handschrift-Erkennung (OCR)",
+                                 description="Erkennt Handschrift nach dem Speichern auf diesem Gerät. "
+                                             "Es wird nichts ins Netz geschickt.")
+        self.ocr_row = Adw.SwitchRow(title="Handschrift lokal erkennen", active=bool(cfg.get("enabled")))
+        self.ocr_row.set_subtitle(self._ocr_status())
+        self.ocr_row.connect("notify::active", lambda r, *a: settings.put("ocr", "enabled", r.get_active()))
+        g.add(self.ocr_row)
+        self.ocr_lang = Adw.EntryRow(title="Sprachen für tesseract (z. B. deu+eng)",
+                                     text=cfg.get("lang") or ocr.DEFAULT_LANG)
+        self.ocr_lang.set_show_apply_button(True)
+        self.ocr_lang.connect("apply", lambda r: settings.put("ocr", "lang",
+                                                              r.get_text().strip() or ocr.DEFAULT_LANG))
+        g.add(self.ocr_lang)
+        return g
+
+    def _ocr_status(self):
+        if ocr.available():
+            return "tesseract gefunden. Handschrift wird nur eingeschränkt erkannt."
+        return "tesseract ist nicht installiert (Arch: sudo pacman -S tesseract tesseract-data-deu)"
+
+    # -- KI-Zugriff
+
+    def _mcp_group(self):
+        g = Adw.PreferencesGroup(title="KI-Zugriff (MCP)",
+                                 description="KIs können Hefte immer lesen. Ändern dürfen sie nur, "
+                                             "wenn du es hier erlaubst. Einrichtung: docs/mcp.md")
+        row = Adw.SwitchRow(title="KI darf Textfelder und leere Seiten hinzufügen",
+                            subtitle="Nur in Hefte, die gerade nicht in WellNotes geöffnet sind",
+                            active=bool(settings.get("mcp").get("write")))
+        row.connect("notify::active", lambda r, *a: settings.put("mcp", "write", r.get_active()))
+        g.add(row)
+        return g
 
     # -- sync
 
@@ -96,6 +248,13 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.nc_pass.connect("apply", lambda r: self._store_nc_password())
         self.nc_group.add(self.nc_pass)
         self._entry(self.nc_group, "Ordner in der Nextcloud", "nextcloud_folder")
+        self.insecure_row = Adw.SwitchRow(
+            title="Unsichere Verbindung erlauben",
+            subtitle="Zertifikatsfehler ignorieren, z. B. bei einem abgelaufenen oder selbstsignierten "
+                     "Zertifikat. Die Verbindung ist dann nicht gegen Mitlesen oder Manipulation geschützt.",
+            active=bool(self.cfg.get("nextcloud_insecure")))
+        self.insecure_row.connect("notify::active", lambda r, *a: self._put("nextcloud_insecure", r.get_active()))
+        self.nc_group.add(self.insecure_row)
         page.add(self.nc_group)
 
         # Google Drive

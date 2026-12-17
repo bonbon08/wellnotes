@@ -17,7 +17,13 @@ PATH = os.path.join(CONFIG_DIR, "settings.json")
 
 DEFAULTS = {
     "library": "",
+    "ai": {"provider": "anthropic", "base_url": "", "model": "", "images": True},
     "tools": {},  # per tool: list of three size presets
+    "fonts": {"text": "Sans"},  # font family for new text boxes
+    "ocr": {"enabled": False, "lang": "deu+eng"},  # local handwriting recognition (tesseract)
+    "mcp": {"write": False},  # may the MCP server add text boxes and pages to notebooks that are not open
+    "ui": {"layout": "classic"},  # classic (toolbar on top) | sidebar (tool column on the left)
+    "collab": {"port": 8765, "public_url": ""},  # web link for editing together
     "sync": {
         "provider": "none",  # none | nextcloud | gdrive | folder
         "auto": True,
@@ -25,6 +31,7 @@ DEFAULTS = {
         "nextcloud_server": "",
         "nextcloud_user": "",
         "nextcloud_folder": "WellNotes",
+        "nextcloud_insecure": False,  # accept certificates that fail the check
         "gdrive_auth": "goa",  # goa | oauth
         "gdrive_client_id": "",
         "gdrive_folder": "WellNotes",

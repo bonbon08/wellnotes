@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WellNotes – gemeinsam bearbeiten</title>
+<style>
+  :root {
+    --bg: #ebebed; --bar: #fafafb; --fg: #1d1d22; --dim: #6b6b75; --accent: #3584e4; --line: #d4d4da;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1e1e22; --bar: #2a2a30; --fg: #ececf0; --dim: #a0a0aa; --line: #3a3a42; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Cantarell, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bar); border-bottom: 1px solid var(--line);
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 650; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; max-width: 40vw; }
+  .group { display: flex; gap: 4px; align-items: center; padding-right: 8px; margin-right: 4px;
+    border-right: 1px solid var(--line); }
+  .group:last-child { border: 0; }
+  button { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 9px;
+    min-width: 36px; height: 36px; padding: 0 10px; cursor: pointer; }
+  button:hover { background: rgba(127,127,140,.15); }
+  button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+  .swatch { width: 26px; min-width: 26px; height: 26px; padding: 0; border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bar), 0 0 0 4px var(--accent); background: none; }
+  input[type=range] { width: 90px; }
+  #status { margin-left: auto; color: var(--dim); font-size: 13px; white-space: nowrap; }
+  main { padding: 16px 12px 80px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .page { position: relative; width: min(100%, 900px); background: white; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+  .page img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; }
+  .page canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-x pan-y; }
+  body.finger .page canvas { touch-action: none; }
+  .num { position: absolute; bottom: -18px; right: 0; font-size: 12px; color: var(--dim); }
+  #textbox { position: absolute; z-index: 4; min-width: 160px; font: 16px system-ui; padding: 4px 6px;
+    border: 2px solid var(--accent); border-radius: 6px; background: rgba(255,255,255,.95); color: #111; }
+  .err { color: #c01c28; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">WellNotes</h1>
+  <div class="group" role="group" aria-label="Werkzeug">
+    <button data-tool="pen" aria-pressed="true" title="Stift">✏️</button>
+    <button data-tool="highlighter" aria-pressed="false" title="Textmarker">🖍️</button>
+    <button data-tool="eraser" aria-pressed="false" title="Radierer">🧽</button>
+    <button data-tool="text" aria-pressed="false" title="Text">T</button>
+  </div>
+  <div class="group" role="group" aria-label="Farbe" id="colors"></div>
+  <div class="group"><input id="width" type="range" min="0.5" max="10" step="0.1" value="2.4" aria-label="Stärke"></div>
+  <div class="group"><button id="finger" aria-pressed="false" title="Mit dem Finger zeichnen statt scrollen">☝️ Finger</button></div>
+  <span id="status">Verbinde …</span>
+</header>
+<main id="pages"></main>
+<script>
+"use strict";
+const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
+const COLORS = [[0.08,0.08,0.1],[0.13,0.36,0.86],[0.85,0.18,0.18],[0.1,0.6,0.3],[0.55,0.25,0.75]];
+const HL = [[1,0.86,0.2],[0.55,0.9,0.4],[1,0.55,0.75],[0.45,0.8,1]];
+let tool = "pen", color = COLORS[0], hlColor = HL[0], width = 2.4, rev = -1, pages = [];
+const pagesEl = document.getElementById("pages"), statusEl = document.getElementById("status");
+
+function css(c, a) { return `rgba(${c.map(v => Math.round(v*255)).join(",")},${a ?? 1})`; }
+function setStatus(t, err) { statusEl.textContent = t; statusEl.className = err ? "err" : ""; }
+
+function buildColors() {
+  const box = document.getElementById("colors");
+  box.innerHTML = "";
+  const list = tool === "highlighter" ? HL : COLORS;
+  const cur = tool === "highlighter" ? hlColor : color;
+  for (const c of list) {
+    const b = document.createElement("button");
+    b.className = "swatch"; b.style.background = css(c); b.title = "Farbe";
+    b.setAttribute("aria-pressed", String(c === cur));
+    b.onclick = () => { if (tool === "highlighter") hlColor = c; else color = c; buildColors(); };
+    box.appendChild(b);
+  }
+}
+document.querySelectorAll("[data-tool]").forEach(b => b.onclick = () => {
+  tool = b.dataset.tool;
+  document.querySelectorAll("[data-tool]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  const w = document.getElementById("width");
+  if (tool === "highlighter") { w.min = 6; w.max = 60; w.value = 22; }
+  else if (tool === "eraser") { w.min = 4; w.max = 60; w.value = 14; }
+  else { w.min = 0.5; w.max = 10; w.value = 2.4; }
+  width = +w.value; buildColors();
+});
+document.getElementById("width").oninput = e => width = +e.target.value;
+document.getElementById("finger").onclick = e => {
+  const on = !document.body.classList.contains("finger");
+  document.body.classList.toggle("finger", on);
+  e.currentTarget.setAttribute("aria-pressed", String(on));
+};
+
+async function post(path, body) {
+  const r = await fetch(base + path, {method: "POST", headers: {"Content-Type": "application/json"},
+                                      body: JSON.stringify(body)});
+  if (!r.ok) setStatus("Fehler: " + ((await r.json().catch(() => ({}))).error || r.status), true);
+}
+
+function makePage(i) {
+  const div = document.createElement("div"); div.className = "page";
+  const img = new Image(); img.alt = "Seite " + (i + 1); img.draggable = false;
+  const cv = document.createElement("canvas");
+  const num = document.createElement("span"); num.className = "num"; num.textContent = i + 1;
+  div.append(img, cv, num);
+  const p = {div, img, cv, v: -1, pending: []};
+  attachInput(p, i);
+  return p;
+}
+
+function toPage(p, e) {
+  const r = p.cv.getBoundingClientRect(), info = pages[p.index];
+  return [(e.clientX - r.left) / r.width * info.w, (e.clientY - r.top) / r.height * info.h];
+}
+
+function redrawOverlay(p) {
+  const r = p.cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  if (p.cv.width !== Math.round(r.width * dpr)) { p.cv.width = Math.round(r.width * dpr); p.cv.height = Math.round(r.height * dpr); }
+  const ctx = p.cv.getContext("2d"), info = pages[p.index], s = p.cv.width / info.w;
+  ctx.clearRect(0, 0, p.cv.width, p.cv.height);
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const st of p.pending.concat(p.live ? [p.live] : [])) {
+    if (st.tool === "eraser") continue;
+    ctx.strokeStyle = st.tool === "highlighter" ? css(st.color, 0.45) : css(st.color);
+    ctx.lineWidth = st.width * s;
+    ctx.beginPath();
+    st.points.forEach(([x, y], k) => k ? ctx.lineTo(x * s, y * s) : ctx.moveTo(x * s, y * s));
+    if (st.points.length === 1) ctx.lineTo(st.points[0][0] * s + 0.1, st.points[0][1] * s);
+    ctx.stroke();
+  }
+}
+
+function attachInput(p, i) {
+  p.index = i;
+  const cv = p.cv;
+  cv.addEventListener("pointerdown", e => {
+    if (e.pointerType === "touch" && !document.body.classList.contains("finger")) return;
+    if (e.button > 0 && e.pointerType === "mouse") return;
+    e.preventDefault();
+    const [x, y] = toPage(p, e);
+    if (tool === "text") return openText(p, x, y, e);
+    cv.setPointerCapture(e.pointerId);
+    const pr = e.pointerType === "pen" ? (e.pressure || 0.5) : 0.5;
+    p.live = {tool, color: tool === "highlighter" ? hlColor : color, width, points: [[x, y, pr]]};
+    redrawOverlay(p);
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!p.live) return;
+    e.preventDefault();
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of evs) {
+      const [x, y] = toPage(p, ev);
+      p.live.points.push([x, y, ev.pointerType === "pen" ? (ev.pressure || 0.5) : 0.5]);
+    }
+    redrawOverlay(p);
+  });
+  const finish = e => {
+    if (!p.live) return;
+    const st = p.live; p.live = null;
+    if (st.tool === "eraser") { post("erase", {page: p.index, r: st.width, points: st.points}); redrawOverlay(p); return; }
+    p.pending.push(st); redrawOverlay(p);
+    post("stroke", {page: p.index, points: st.points, color: st.color, width: st.width, tool: st.tool,
+                    ball: !st.points.some(q => q[2] !== 0.5)});
+  };
+  cv.addEventListener("pointerup", finish);
+  cv.addEventListener("pointercancel", finish);
+}
+
+function openText(p, x, y, e) {
+  document.getElementById("textbox")?.remove();
+  const ta = document.createElement("textarea"); ta.id = "textbox"; ta.rows = 2;
+  ta.placeholder = "Text … (Enter fertig, Umschalt+Enter neue Zeile)";
+  const r = p.div.getBoundingClientRect();
+  ta.style.left = (e.clientX - r.left) + "px"; ta.style.top = (e.clientY - r.top) + "px";
+  p.div.appendChild(ta); ta.focus();
+  let done = false;
+  const commit = () => {
+    if (done) return; done = true;
+    const t = ta.value.trim(); ta.remove();
+    if (t) post("text", {page: p.index, x, y: y - 18, text: t, color});
+  };
+  ta.addEventListener("keydown", ev => {
+    if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); commit(); }
+    if (ev.key === "Escape") { done = true; ta.remove(); }
+  });
+  ta.addEventListener("blur", commit);
+}
+
+const views = [];
+async function refresh() {
+  const st = await (await fetch(base + "state")).json();
+  document.getElementById("title").textContent = st.title;
+  document.title = st.title + " – WellNotes";
+  pages = st.pages;
+  while (views.length < pages.length) { const v = makePage(views.length); views.push(v); pagesEl.appendChild(v.div); }
+  while (views.length > pages.length) views.pop().div.remove();
+  pages.forEach((info, i) => {
+    const v = views[i];
+    v.div.style.aspectRatio = info.w + " / " + info.h;
+    if (v.v !== info.v || v.id !== info.id) {
+      v.v = info.v; v.id = info.id;
+      // Load the new picture first and then swap it in, so the old one stays until then.
+      const img = new Image(); img.alt = v.img.alt; img.draggable = false;
+      img.onload = () => { v.img.replaceWith(img); v.img = img; v.pending = []; redrawOverlay(v); };
+      img.onerror = () => { v.v = -1; };  // try again with the next update
+      img.src = base + "page/" + i + ".png?v=" + encodeURIComponent(info.id + "-" + info.v);
+    }
+  });
+  rev = st.rev;
+}
+
+async function loop() {
+  for (;;) {
+    try {
+      if (rev < 0) {
+        await refresh();
+        await new Promise(res => setTimeout(res, 1500));  // let the page pictures load first
+      }
+      setStatus("Verbunden – Änderungen erscheinen live");
+      const r = await (await fetch(base + "events?rev=" + rev)).json();
+      if (r.rev !== rev) await refresh();
+    } catch (err) {
+      setStatus("Verbindung unterbrochen – versuche es erneut …", true);
+      await new Promise(res => setTimeout(res, 3000));
+      rev = -1;
+    }
+  }
+}
+window.addEventListener("resize", () => views.forEach(redrawOverlay));
+buildColors();
+loop();
+</script>
+</body>
+</html>

@@ -736,7 +736,8 @@ def write_goodnotes(zf, title, pages, attachments, thumbnail=None, device=None):
     for nid, data in notes_files.items():
         zf.writestr("notes/" + nid, data)
     for att_id in used_atts:
-        zf.writestr("attachments/" + att_id, attachments[att_id])
+        # PDFs and images are already compressed; storing them is much faster for large files.
+        zf.writestr("attachments/" + att_id, attachments[att_id], compress_type=zipfile.ZIP_STORED)
     if thumbnail:
         zf.writestr("thumbnail.jpg", thumbnail)
     return pb_delimited(events)

@@ -1,5 +1,35 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Seitenleisten-Bedienung** (alternativ, umschaltbar): Werkzeuge in einer Spalte links – oben Bibliothek und Exportieren, darunter Stift/Radierer/Textmarker, Text/Bild/Lasso, Formen/Formel/Mikrofon, dann die Einstellungen des gewählten Werkzeugs; unten geteilte Ansicht, „MD“ und „nach oben schieben“ (zurück zur Leiste oben). Seitenübersicht, Menü und Fensterknöpfe schweben oben rechts über der Seite. Umschalten im Menü (☰ → Werkzeuge in der Seitenleiste), mit dem Knopf rechts in der Werkzeugleiste oder unter Einstellungen → Bedienung.
+- **Markdown-Notizen („MD“)**: Zu jedem Heft gibt es Notizen in Markdown (Strg+Umschalt+M). „Aus Heft“ übernimmt getippten und erkannten Text, „Als Seiten“ setzt die Notizen mit Formeln als neue Seiten.
+- **Text in Zeilen**: Auf liniertem Papier belegt größere Schrift ganze Vielfache der Linien (die Vorgabe „Groß“ ist jetzt eine Überschrift über zwei Linien).
+- **Whiteboards**: Neues Notizbuch → Whiteboard. Eine große Fläche, die beim Zeichnen nahe am rechten oder unteren Rand wächst.
+- **Lernkarten**: Menü → Lernkarten. Karten von Hand anlegen, aus einer Lasso-Auswahl („Lernkarte“ im Auswahlmenü) oder mit KI erstellen lassen; Lernen mit Karteikasten (5 Fächer, fällige Karten zuerst).
+- **Videos und Sprachnotizen**: Videos einfügen (mit Vorschaubild, Name und Länge) und Sprachnotizen aufnehmen (Menü oder Mikrofon in der Seitenleiste). Abspielen über „▶ Abspielen“ im Auswahlmenü. In GoodNotes und im PDF erscheint das Vorschaubild.
+- **PowerPoint und Office**: .pptx, .ppt, .odp, .docx, .odt … werden mit LibreOffice in PDF-Seiten umgewandelt (Importieren oder Menü → PowerPoint / Office einfügen).
+- **Eigene Schrift erstellen**: Buchstaben mit dem Stift zeichnen, als Schrift installieren und für Textfelder benutzen oder als .ttf exportieren (Menü oder Einstellungen → Schrift).
+- **Zusammen bearbeiten per Web-Link**: Menü → Zusammen bearbeiten. Wer den Link hat, sieht das Heft im Browser und schreibt mit Stift, Finger oder Maus darauf, tippt Text oder radiert; Änderungen erscheinen sofort bei allen und lassen sich in WellNotes rückgängig machen. Im Heimnetz direkt über den PC, übers Internet mit einer eigenen öffentlichen Adresse (Server/Tunnel).
+- **`.wellnotes`-Paket**: Export und Import einer ZIP-Datei mit `files.json`, dem `.goodnotes`-Heft, einem PDF, einer reinen Textansicht (`.md`, Bilder und Handschrift als ASCII), `Notizen/` (Markdown-Notizen, Lernkarten), `P-ascii/` und `voice/` (Sprachnotizen).
+- **MCP**: neue Befehle `get_note` und `get_note_page` (Text plus PNG-Bild jeder Seite, Hefte per Name) und `add_note` (leere Seite anhängen, nur mit Schreibrecht).
+
+- Auswahl verschieben: Die Aktionsleiste über Bildern und Formeln hängt nicht mehr. Sie wird während des Ziehens ausgeblendet und erscheint nach dem Loslassen wieder.
+- **Schriften**: Eigene Schriftarten (.ttf/.otf) lassen sich unter Einstellungen → Schrift installieren und als Standardschrift für Textfelder wählen.
+- **Handschrift-Erkennung (OCR)** (optional, Einstellungen): erkennt Handschrift nach dem Speichern lokal mit `tesseract`. Nichts wird ins Netz geschickt. Erkennung ist eingeschränkt.
+- **KI-Zugriff per MCP**: Der Server `wellnotes-mcp` lässt KIs Hefte lesen und durchsuchen. Textfelder hinzufügen geht nur, wenn es unter Einstellungen erlaubt ist, und nie in Hefte, die gerade in WellNotes offen sind. Siehe [docs/mcp.md](docs/mcp.md).
+
+## 0.5.0 – 2026-11-10
+
+- **Große PDFs** (z. B. 150 MB, 189 Seiten): Speichern dauert nur noch Sekunden statt rund anderthalb Minuten, und die Datei wird nicht mehr zweimal abgelegt. Unveränderte PDF-Seiten verweisen direkt auf das Original-PDF; nur Seiten mit Textfeldern bekommen eine eigene Vorlage.
+- **Import im Hintergrund**: PDFs und Bilder, die per Importieren, Drag & Drop oder aus dem Dateimanager kommen, werden in einem Hintergrund-Thread mit Fortschrittsbanner importiert. Die Oberfläche hängt dabei nicht mehr.
+- **Formeln**: ∑-Knopf, Menü oder Strg+M öffnet einen LaTeX-Dialog mit Live-Vorschau und Schaltflächen für häufige Bausteine (Brüche, Wurzeln, Summen, Integrale, Vektoren, …). Die Formel wird als Bild auf die Seite gesetzt, bleibt verschieb- und skalierbar und lässt sich über das Auswahl-Menü („∑ bearbeiten“) wieder ändern.
+- **Lernzettel mit KI** (optional): Kontextmenü in der Bibliothek oder Menü ☰ im Heft. Text aus PDFs und Textfeldern sowie handgeschriebene Seiten (als Bild) werden über die Anthropic-API zu einem Lernzettel mit Überschriften und LaTeX-Formeln verarbeitet und als neues Notizbuch angelegt. Dafür wird ein API-Schlüssel benötigt; er wird im Schlüsselbund gespeichert. Der Inhalt wird dabei an Anthropic gesendet.
+- Text: Klickt man in eine Zeile mit bereits geschriebenem Text rechts davon, beginnt ein neues Textfeld an dieser Stelle. Nur ein Klick direkt am Ende oder auf dem Text öffnet das bestehende Textfeld.
+- KI-Lernzettel mit drei Anbietern: **Anthropic (Claude)**, **OpenAI-kompatibel** (OpenAI, Mistral, LM Studio, llama.cpp-Server … mit Server-Adresse) und **Ollama** (lokal, ohne Schlüssel).
+- Nextcloud: Neuer Schalter „Unsichere Verbindung erlauben“ für Server mit abgelaufenem oder selbstsigniertem Zertifikat (sonst bricht der Sync mit SSL-Fehler ab)
+- GoodNotes-Export: Anhänge werden unkomprimiert abgelegt (PDFs und Bilder sind ohnehin komprimiert), das spart Zeit beim Speichern.
+
 ## 0.4.1 – 2026-10-29
 
 - Linux: **Tabs** – mehrere Hefte gleichzeitig offen; „Zurück“ führt zur Bibliothek, ohne Hefte zu schließen

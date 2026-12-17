@@ -239,6 +239,23 @@ def text_layout(cr, t):
     return layout
 
 
+def text_used_width(t):
+    """Width of the text as it is set (longest line), not the width of the box."""
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+    return text_layout(cairo.Context(surf), t).get_pixel_extents()[1].width
+
+
+def text_hit(t, px, py):
+    """Does a click at (px, py) belong to this text box?  Only near the written text, not the whole box."""
+    if not (t.text or "").strip():
+        return False
+    x0, y0, _, y1 = t.bbox()
+    if not (y0 <= py <= y1):
+        return False
+    margin = max(6.0, t.size * 0.4)
+    return t.x - margin <= px <= t.x + text_used_width(t) + margin
+
+
 def paper_lines(page):
     """(line spacing, y of the first ruled line, left margin) of lined/grid/dotted paper, else None."""
     bg = page.background
@@ -379,4 +396,25 @@ def page_template_pdf(page, res, include_text=True):
                 draw_text(cr, el)
     cr.show_page()
     surf.finish()
+    return buf.getvalue()
+
+
+def elements_png(elements, res, scale=2.0, margin=12.0):
+    """PNG of some elements on white, cropped to them (e.g. a lasso selection for a flashcard)."""
+    x0, y0, x1, y1 = (min(e.bbox()[0] for e in elements), min(e.bbox()[1] for e in elements),
+                      max(e.bbox()[2] for e in elements), max(e.bbox()[3] for e in elements))
+    x0, y0, x1, y1 = x0 - margin, y0 - margin, x1 + margin, y1 + margin
+    scale = min(scale, 2400 / max(1.0, x1 - x0), 2400 / max(1.0, y1 - y0))
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, int((x1 - x0) * scale)), max(1, int((y1 - y0) * scale)))
+    cr = cairo.Context(surf)
+    cr.set_source_rgb(1, 1, 1)
+    cr.paint()
+    cr.scale(scale, scale)
+    cr.translate(-x0, -y0)
+    for kind_pass in ("image", None):
+        for el in elements:
+            if (el.kind == "image") == (kind_pass == "image"):
+                draw_element(cr, el, res)
+    buf = io.BytesIO()
+    surf.write_to_png(buf)
     return buf.getvalue()

@@ -11,6 +11,8 @@ import io
 import math
 import re
 
+import cairo
+
 import gi
 
 gi.require_version("Pango", "1.0")
@@ -347,3 +349,22 @@ def display(tex, size=12.0):
     if len(lines) > 1 and not _ENV.search(tex):
         return _env("gather", tex, size)
     return layout(tex, size)
+
+
+def png(tex, size=28.0, scale=3.0):
+    """Render a formula as PNG for the notebook canvas.
+
+    Returns ``(png_bytes, width, height)``; width and height are in canvas units
+    (the same units as ``size``), the PNG itself has ``scale`` times as many pixels.
+    """
+    box = display(tex, size)
+    pad = size * 0.2
+    w, h = box.w + 2 * pad, box.h + 2 * pad
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, math.ceil(w * scale)), max(1, math.ceil(h * scale)))
+    cr = cairo.Context(surf)
+    cr.scale(scale, scale)
+    box.draw(cr, pad, pad)
+    surf.flush()
+    buf = io.BytesIO()
+    surf.write_to_png(buf)
+    return buf.getvalue(), w, h

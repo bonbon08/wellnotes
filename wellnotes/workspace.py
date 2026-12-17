@@ -6,6 +6,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+from . import openreg  # noqa: E402
+
 
 class Pane(Gtk.Box):
     """One column of the workspace: a tab bar and the notebooks opened in it."""
@@ -143,6 +145,7 @@ class Workspace(Adw.NavigationPage):
             self.set_active(pane)
 
     def _on_pages_changed(self):
+        openreg.publish([ed.doc.path for ed in self.editors() if ed.doc.path])
         GLib.idle_add(self._refresh_panes)
 
     def _refresh_panes(self):
@@ -156,8 +159,7 @@ class Workspace(Adw.NavigationPage):
             pane.bar.set_visible(not self._fullscreen)
             # Window buttons only once: on the outer edges of the outermost header bars.
             for ed in pane.editors():
-                ed.header.set_show_start_title_buttons(k == 0)
-                ed.header.set_show_end_title_buttons(k == len(self.panes) - 1)
+                ed.set_window_buttons(k == 0, k == len(self.panes) - 1)
         return False
 
     # ------------------------------------------------------------------

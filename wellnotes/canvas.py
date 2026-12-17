@@ -14,14 +14,16 @@ gi.require_version("Adw", "1")
 gi.require_version("Gsk", "4.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
-from . import render, shapes  # noqa: E402
-from .model import Stroke, Text, bbox_union, clone_elements, dist_point_segment, point_in_polygon  # noqa: E402
+from . import render, settings, shapes  # noqa: E402
+from .model import Image, Stroke, Text, bbox_union, clone_elements, dist_point_segment, point_in_polygon  # noqa: E402
 
 PAD = 40.0  # page units around/between pages
 MAX_CACHE_PIXELS = 10_000_000
 STRIP = 256  # rows per GPU texture strip of a page cache
 HANDLE = 9  # screen px
 INK_TILE = 128  # device px per GPU texture tile of the live ink layer
+WHITEBOARD_MARGIN = 250.0  # page units: drawing this close to the edge of a whiteboard enlarges it
+WHITEBOARD_GROW = 900.0
 
 
 class Tools:
@@ -39,6 +41,7 @@ class Tools:
         self.eraser_size = 14.0
         self.eraser_precise = False
         self.text_size = 28.0
+        self.text_font = settings.get("fonts").get("text") or "Sans"
         self.text_color = (0.08, 0.08, 0.1, 1.0)
         self.text_on_lines = True
         self.finger_draw = False
@@ -128,6 +131,12 @@ class _Renderer:
         return False
 
 
+def lines_for_size(size):
+    """How many ruled lines a text of ``size`` takes: one up to about one line height, then whole
+    multiples (a size-56 heading spans two lines)."""
+    return max(1, round(size / render.LINE_SPACING))
+
+
 def render_snapshot(page):
     """A frozen copy of a page for the render thread (elements are immutable)."""
     from .model import Page
@@ -142,6 +151,8 @@ class NotebookCanvas(Gtk.Widget):
         "changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "page-changed": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
         "selection-changed": (GObject.SignalFlags.RUN_FIRST, None, (bool,)),
+        # True while the selection is being moved or scaled, False when that ends.
+        "selection-drag": (GObject.SignalFlags.RUN_FIRST, None, (bool,)),
         "zoom-changed": (GObject.SignalFlags.RUN_FIRST, None, (float,)),
     }
 
@@ -925,6 +936,9 @@ class NotebookCanvas(Gtk.Widget):
                 self._make_selection_texture()
                 if hit == "scale":
                     self._sel_anchor = self._scale_anchor
+                # The action popover sits above the selection; hide it so it cannot
+                # take the pointer while the selection is dragged under it.
+                self.emit("selection-drag", True)
                 return
             self.clear_selection()
 
@@ -1023,6 +1037,7 @@ class NotebookCanvas(Gtk.Widget):
         elif mode in ("move", "scale"):
             self._finish_transform()
             self._sel_tex = None
+            self.emit("selection-drag", False)
         elif mode == "text":
             sx, sy = self._drag_start[0] + dx, self._drag_start[1] + dy
             self._start_text(sx, sy)
@@ -1035,6 +1050,8 @@ class NotebookCanvas(Gtk.Widget):
         if self._mode == "erase" and self._erased and self._token:
             self.doc.commit(self._token)
             self.emit("changed")
+        if self._mode in ("move", "scale"):
+            self.emit("selection-drag", False)
         self._mode = None
         self._stylus_active = False
         self._page = None
@@ -1087,12 +1104,31 @@ class NotebookCanvas(Gtk.Widget):
         old = page.version
         page.elements.extend(elements)
         self.doc.commit(token)
-        if any(e.kind == "image" for e in elements):
+        if self.doc.whiteboard and self._grow_whiteboard(page, elements):
+            self.invalidate(page)
+        elif any(e.kind == "image" for e in elements):
             self.invalidate(page)
         else:
             self._paint_onto_cache(page, elements, old)
         self.queue_draw()
         self.emit("changed")
+
+    def _grow_whiteboard(self, page, elements):
+        """Whiteboards have no edge: drawing close to the right or bottom border adds room."""
+        box = bbox_union(e.bbox() for e in elements)
+        if box is None:
+            return False
+        grew = False
+        if box[2] > page.width - WHITEBOARD_MARGIN:
+            page.width = box[2] + WHITEBOARD_GROW
+            grew = True
+        if box[3] > page.height - WHITEBOARD_MARGIN:
+            page.height = box[3] + WHITEBOARD_GROW
+            grew = True
+        if grew:
+            page.touch()
+            self.relayout()
+        return grew
 
     # ------------------------------------------------------------------
     # eraser
@@ -1302,6 +1338,18 @@ class NotebookCanvas(Gtk.Widget):
         self.select(page, {im.id})
         return True
 
+    def insert_formula(self, att, tex, w, h, page=None):
+        """Place a rendered formula (image with its LaTeX source) at the centre of the visible page."""
+        page = page or self.doc.pages[self.current_page]
+        i = self.page_index(page)
+        _, cx, cy = self.to_page(self.get_width() / 2, self.get_height() / 2, index=i)
+        cx = min(max(cx, w / 2), max(w / 2, page.width - w / 2))
+        cy = min(max(cy, h / 2), max(h / 2, page.height - h / 2))
+        im = Image(att, cx - w / 2, cy - h / 2, w, h, tex=tex)
+        self.add_elements(page, [im])
+        self.select(page, {im.id})
+        return im
+
     # ------------------------------------------------------------------
     # text boxes
 
@@ -1314,22 +1362,23 @@ class NotebookCanvas(Gtk.Widget):
             return
         el = None
         for e in reversed(page.elements):
-            if e.kind == "text":
-                b = e.bbox()
-                if b[0] <= px <= b[2] and b[1] <= py <= b[3]:
-                    el = e
-                    break
+            if e.kind == "text" and render.text_hit(e, px, py):
+                el = e
+                break
         t = self.tools
         lines = render.paper_lines(page) if t.text_on_lines else None
         line_h = 0.0
         if el is None:
             if lines:
                 # Snap to the ruled line under the click: the text row is the band above that line.
+                # Bigger text takes a whole number of lines (a heading spans two, …); its last
+                # row sits on the line that was clicked.
                 step, y0, margin = lines
-                row = max(0, math.ceil((py - y0) / step))
-                el_y = y0 + (row - 1) * step
-                line_h = step
-                size = step * 0.62
+                n = lines_for_size(t.text_size)
+                row = max(n - 1, math.ceil((py - y0) / step))
+                el_y = y0 + (row - n) * step
+                line_h = step * n
+                size = line_h * 0.62
                 if page.background.kind in ("lined", "narrow") and px < margin + step * 0.4:
                     px = margin + step * 0.4
             else:
@@ -1340,20 +1389,20 @@ class NotebookCanvas(Gtk.Widget):
                 px = max(10, page.width - 30 - 300)
                 w = 300
             el_x, el_w = px, w
-            color, text = t.text_color, ""
+            color, text, font = t.text_color, "", t.text_font
         else:
             el_x, el_y, el_w, size, color, text = el.x, el.y, el.w, el.size, el.color, el.text
-            line_h = el.line_h
-        self.open_text_editor(page, el, el_x, el_y, el_w, size, color, text, line_h)
+            line_h, font = el.line_h, el.font
+        self.open_text_editor(page, el, el_x, el_y, el_w, size, color, text, line_h, font)
 
-    def open_text_editor(self, page, el, x, y, w, size, color, text, line_h=0.0):
+    def open_text_editor(self, page, el, x, y, w, size, color, text, line_h=0.0, font="Sans"):
         tv = Gtk.TextView()
         tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         tv.add_css_class("wn-text-editor")
         tv.get_buffer().set_text(text)
         tv.set_parent(self)
         self._text_editor = {"page": page, "el": el, "x": x, "y": y, "w": w, "size": size,
-                             "color": color, "view": tv, "css": None, "line_h": line_h}
+                             "color": color, "view": tv, "css": None, "line_h": line_h, "font": font}
         key = Gtk.EventControllerKey()
         key.connect("key-pressed", self._on_text_key)
         tv.add_controller(key)
@@ -1372,8 +1421,8 @@ class NotebookCanvas(Gtk.Widget):
         css = Gtk.CssProvider()
         r, g, b, a = te["color"]
         css.load_from_string(".wn-text-editor, .wn-text-editor text { background: rgba(255,255,255,0.0);"
-                             " font-family: Sans; font-size: %.2fpx; color: rgba(%d,%d,%d,%.2f); padding: 0; }"
-                             % (te["size"] * self.zoom, r * 255, g * 255, b * 255, a))
+                             " font-family: \"%s\"; font-size: %.2fpx; color: rgba(%d,%d,%d,%.2f); padding: 0; }"
+                             % (te["font"], te["size"] * self.zoom, r * 255, g * 255, b * 255, a))
         ctx = te["view"].get_style_context()
         if te["css"]:
             ctx.remove_provider(te["css"])
@@ -1383,7 +1432,7 @@ class NotebookCanvas(Gtk.Widget):
         if te.get("line_h"):
             # Match the ruled lines while typing: fixed pitch, baseline just above each line.
             tv = te["view"]
-            fd = Pango.FontDescription.from_string("Sans")
+            fd = Pango.FontDescription.from_string(te["font"])
             fd.set_absolute_size(te["size"] * self.zoom * Pango.SCALE)
             m = tv.get_pango_context().get_metrics(fd, None)
             asc = m.get_ascent() / Pango.SCALE
@@ -1436,7 +1485,7 @@ class NotebookCanvas(Gtk.Widget):
         page, el = te["page"], te["el"]
         if el is None and text:
             self.add_elements(page, [Text(text, te["x"], te["y"], te["w"], te["size"], te["color"],
-                                          line_h=te.get("line_h", 0.0))])
+                                          font=te["font"], line_h=te.get("line_h", 0.0))])
         elif el is not None:
             if not text:
                 self.replace_elements(page, {el.id: None})

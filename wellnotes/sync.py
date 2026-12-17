@@ -20,6 +20,7 @@ import os
 import secrets as pysecrets
 import shutil
 import socket
+import ssl
 import tempfile
 import threading
 import time
@@ -41,11 +42,11 @@ class SyncError(Exception):
     pass
 
 
-def _request(method, url, data=None, headers=None, timeout=60):
+def _request(method, url, data=None, headers=None, timeout=60, context=None):
     req = urllib.request.Request(url, data=data, method=method, headers=dict(headers or {}))
     req.add_header("User-Agent", USER_AGENT)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
             return resp.status, dict(resp.headers), resp.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers or {}), e.read()
@@ -97,7 +98,7 @@ class WebDavBackend:
     name = "Nextcloud"
     NS = {"d": "DAV:"}
 
-    def __init__(self, server, user, password, folder):
+    def __init__(self, server, user, password, folder, insecure=False):
         if not (server and user and password):
             raise SyncError("Nextcloud: Server, Benutzer und App-Passwort angeben")
         server = server.strip().rstrip("/")
@@ -111,6 +112,8 @@ class WebDavBackend:
         self.base = base + "/" + "/".join(urllib.parse.quote(p) for p in folder.split("/"))
         token = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
         self.headers = {"Authorization": "Basic " + token}
+        # Self-signed or otherwise broken certificates only when the user explicitly allowed it.
+        self.context = ssl._create_unverified_context() if insecure else None
         self._base_path = urllib.parse.unquote(urllib.parse.urlparse(self.base).path).rstrip("/")
         self._dirs = set()
 
@@ -127,7 +130,8 @@ class WebDavBackend:
         body = (b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/>'
                 b'<d:resourcetype/><d:getlastmodified/></d:prop></d:propfind>')
         status, _, data = _request("PROPFIND", url, body, dict(self.headers, Depth=str(depth),
-                                                               **{"Content-Type": "application/xml"}))
+                                                               **{"Content-Type": "application/xml"}),
+                                    context=self.context)
         return status, data
 
     def ensure_root(self):
@@ -155,7 +159,8 @@ class WebDavBackend:
             path += "/" + seg
             if path in self._dirs:
                 continue
-            status, _, _ = _request("MKCOL", origin + urllib.parse.quote(path), None, self.headers)
+            status, _, _ = _request("MKCOL", origin + urllib.parse.quote(path), None, self.headers,
+                                    context=self.context)
             inside = len(path) > len(self._base_path) or path == self._base_path
             # 405 = exists; parents above the sync folder may not be creatable by us, which is fine.
             if status not in (201, 405, 301, 302) and inside:
@@ -196,7 +201,7 @@ class WebDavBackend:
         return out
 
     def download(self, rel, dest):
-        status, _, data = _request("GET", self._url(rel), None, self.headers, timeout=300)
+        status, _, data = _request("GET", self._url(rel), None, self.headers, timeout=300, context=self.context)
         self._check(status, "Herunterladen")
         with open(dest, "wb") as f:
             f.write(data)
@@ -207,7 +212,8 @@ class WebDavBackend:
         with open(src, "rb") as f:
             data = f.read()
         status, headers, _ = _request("PUT", self._url(rel), data,
-                                      dict(self.headers, **{"Content-Type": "application/zip"}), timeout=300)
+                                      dict(self.headers, **{"Content-Type": "application/zip"}), timeout=300,
+                                      context=self.context)
         self._check(status, "Hochladen")
         h = {k.lower(): v for k, v in headers.items()}
         etag = h.get("oc-etag") or h.get("etag")
@@ -218,7 +224,7 @@ class WebDavBackend:
         return etag or str(time.time())
 
     def delete(self, rel):
-        status, _, _ = _request("DELETE", self._url(rel), None, self.headers)
+        status, _, _ = _request("DELETE", self._url(rel), None, self.headers, context=self.context)
         if status not in (404,):
             self._check(status, "Löschen")
 
@@ -438,7 +444,8 @@ def make_backend():
         user = cfg.get("nextcloud_user", "")
         return WebDavBackend(cfg.get("nextcloud_server", ""), user,
                              settings.lookup_secret("nextcloud", user + "@" + cfg.get("nextcloud_server", "")),
-                             cfg.get("nextcloud_folder", "WellNotes"))
+                             cfg.get("nextcloud_folder", "WellNotes"),
+                             insecure=bool(cfg.get("nextcloud_insecure")))
     if p == "gdrive":
         if cfg.get("gdrive_auth") == "goa":
             acc = goa_google_account()

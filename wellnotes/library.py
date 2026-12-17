@@ -11,11 +11,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import fileformat  # noqa: E402
+from . import fileformat, media  # noqa: E402
 from .dialogs import NewNotebookDialog  # noqa: E402
 from .model import PAPER_COLORS  # noqa: E402
 
-IMPORT_EXTS = (".pdf", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff")
+IMPORT_EXTS = ((".pdf", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff",
+                ".wellnotes") + media.OFFICE_EXTS + media.VIDEO_EXTS + media.AUDIO_EXTS)
 
 
 def library_root():
@@ -321,6 +322,7 @@ class Library(Adw.NavigationPage):
         if child.kind == "doc":
             menu.append("Duplizieren", "item.duplicate")
             menu.append("Als PDF exportieren…", "item.export-pdf")
+            menu.append("Lernzettel mit KI erstellen…", "item.study-sheet")
         menu.append("Verschieben…", "item.move")
         menu.append("Löschen", "item.delete")
         g = Gio.SimpleActionGroup()
@@ -328,6 +330,7 @@ class Library(Adw.NavigationPage):
                          ("rename", lambda: self.rename_dialog(child.path)),
                          ("duplicate", lambda: self.duplicate(child.path)),
                          ("export-pdf", lambda: self.export_pdf(child.path)),
+                         ("study-sheet", lambda: self.study_sheet(child.path)),
                          ("move", lambda: self.move_dialog(child.path)),
                          ("delete", lambda: self.delete(child.path))]:
             a = Gio.SimpleAction.new(name, None)
@@ -350,9 +353,9 @@ class Library(Adw.NavigationPage):
     # operations
 
     def new_notebook(self):
-        def create(title, size, paper, color, cover):
+        def create(title, size, paper, color, cover, whiteboard=False):
             names = {v: k for k, v in PAPER_COLORS.items()}
-            doc = fileformat.new_notebook(title, size, paper, names.get(tuple(color), "white"), cover)
+            doc = fileformat.new_notebook(title, size, paper, names.get(tuple(color), "white"), cover, whiteboard)
             path = unique_path(self.folder, title, fileformat.EXT)
             doc.path = path
             fileformat.save(doc, path)
@@ -378,7 +381,8 @@ class Library(Adw.NavigationPage):
     def import_dialog(self):
         dlg = Gtk.FileDialog(title="Importieren")
         f = Gtk.FileFilter(name="Unterstützte Dateien")
-        for pat in ("*.goodnotes", "*.pdf", "*.md", "*.markdown", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.zip"):
+        for pat in ("*.goodnotes", "*.wellnotes", "*.pdf", "*.md", "*.markdown", "*.png", "*.jpg", "*.jpeg",
+                    "*.webp", "*.zip") + tuple("*" + e for e in media.OFFICE_EXTS + media.VIDEO_EXTS):
             f.add_pattern(pat)
         f.add_mime_type("application/pdf")
         f.add_mime_type("text/markdown")
@@ -450,6 +454,64 @@ class Library(Adw.NavigationPage):
             return False
         threading.Thread(target=work, daemon=True).start()
 
+    def study_sheet(self, path):
+        """Choose a provider (Anthropic, OpenAI-compatible, Ollama) and build an AI study sheet in the background."""
+        from . import ai
+        from .dialogs import StudySheetDialog
+        if getattr(self, "_importing", False):
+            self.toast("Es läuft bereits ein Import")
+            return
+        title = fileformat.title_from_path(path)
+        cfg = ai.load_config()
+        has_key = {p: bool(ai.api_key(p)) for p in ai.PROVIDERS}
+
+        def start(cfg, key):
+            if key:
+                try:
+                    ai.save_api_key(cfg.provider, key)
+                except Exception as e:
+                    self.toast("Schlüssel konnte nicht gespeichert werden: %s" % e)
+            key = key or ai.api_key(cfg.provider)
+            if ai.needs_key(cfg.provider) and not key:
+                self.toast("Kein API-Schlüssel angegeben")
+                return
+            ai.save_config(cfg)
+            self._run_study_sheet(path, cfg, key)
+        StudySheetDialog(title, cfg, has_key, start).present(self.window)
+
+    def _run_study_sheet(self, path, cfg, key):
+        from . import ai
+        self._importing = True
+        folder = self.folder
+        title = fileformat.title_from_path(path)
+        self.banner.set_title("Lernzettel für „%s“ wird erstellt … (kann einige Minuten dauern)" % title)
+        self.banner.set_revealed(True)
+
+        def work():
+            try:
+                doc = fileformat.load(path)
+                md = ai.study_sheet(doc, cfg, key)
+                sheet = fileformat.Document("Lernzettel – " + title)
+                sheet.pages = fileformat.markdown_pages(sheet, md, None)
+                if not sheet.pages:
+                    raise ai.AIError("Der Lernzettel ist leer")
+                dest = unique_path(folder, sheet.title, fileformat.EXT)
+                fileformat.save(sheet, dest)
+                GLib.idle_add(finish, dest, None)
+            except Exception as e:
+                GLib.idle_add(finish, None, e)
+
+        def finish(dest, err):
+            self._importing = False
+            self.banner.set_revealed(False)
+            if err:
+                self.toast("Lernzettel fehlgeschlagen: %s" % err)
+            else:
+                self.refresh()
+                self.window.open_document(dest)
+            return False
+        threading.Thread(target=work, daemon=True).start()
+
     def set_root(self, path):
         os.makedirs(path, exist_ok=True)
         self.root = path
@@ -467,35 +529,68 @@ class Library(Adw.NavigationPage):
         self.sync_button.set_visible(self.window.sync.enabled)
 
     def import_paths(self, paths, open_single=False):
-        created = []
+        """Import files in the background (large PDFs take a while) and folders via import_bulk."""
+        files = []
         for p in paths:
             if not p:
                 continue
             if os.path.isdir(p) or p.lower().endswith(".zip"):
                 self.import_bulk(p)
-                continue
-            try:
-                created.append(self.import_path(p))
-            except Exception as e:
-                self.toast("Import von %s fehlgeschlagen: %s" % (os.path.basename(p), e))
-        self.refresh()
-        if open_single and len(created) == 1:
-            self.window.open_document(created[0])
-        elif created:
-            self.toast("%d Datei(en) importiert" % len(created))
-        return created
+            else:
+                files.append(p)
+        if files:
+            self._import_files(files, open_single)
 
-    def import_path(self, path):
+    def _import_files(self, paths, open_single=False):
+        if getattr(self, "_importing", False):
+            self.toast("Es läuft bereits ein Import")
+            return
+        self._importing = True
+        self._cancel_import = False
+        folder = self.folder
+        total = len(paths)
+        self.banner.set_title("Importiere %d Datei(en) …" % total)
+        self.banner.set_revealed(True)
+
+        def work():
+            created, errors = [], []
+            for i, p in enumerate(paths):
+                if self._cancel_import:
+                    break
+                name = os.path.basename(p)
+                GLib.idle_add(lambda i=i, name=name: self.banner.set_title(
+                    "Importiere „%s“ (%d von %d)" % (name, i + 1, total)) and False)
+                try:
+                    created.append(self.import_path(p, folder))
+                except Exception as e:
+                    errors.append("%s: %s" % (name, e))
+            GLib.idle_add(finish, created, errors)
+
+        def finish(created, errors):
+            self._importing = False
+            self.banner.set_revealed(False)
+            for e in errors:
+                self.toast("Import fehlgeschlagen – %s" % e)
+            self.refresh()
+            if open_single and len(created) == 1 and not errors:
+                self.window.open_document(created[0])
+            elif created:
+                self.toast("%d Datei(en) importiert" % len(created))
+            return False
+        threading.Thread(target=work, daemon=True).start()
+
+    def import_path(self, path, folder=None):
+        folder = folder or self.folder
         low = path.lower()
         title = fileformat.title_from_path(path)
         if low.endswith(fileformat.EXT):
-            dest = unique_path(self.folder, title, fileformat.EXT)
+            dest = unique_path(folder, title, fileformat.EXT)
             shutil.copy2(path, dest)
             return dest
         if not low.endswith(IMPORT_EXTS):
             raise ValueError("Dateityp wird nicht unterstützt")
         doc = fileformat.import_file(path)
-        dest = unique_path(self.folder, title, fileformat.EXT)
+        dest = unique_path(folder, title, fileformat.EXT)
         fileformat.save(doc, dest)
         return dest
 

@@ -5,6 +5,7 @@
 | Typ | Werkzeug | Abdeckung |
 |-----|----------|-----------|
 | UI-Tests (Linux) | `tests/harness.py` + GTK Broadway | Werkzeuge, Undo/Redo, Seiten, Speichern, Eingabe, Performance |
+| Core-Tests (Linux) | `python3 tests/test_core.py` | PDF-Import/-Speichern, GoodNotes-Vorlagen, Formeln als Bild, KI-Lernzettel (mit Fake-Transport) |
 | Sync-Tests | `sync.run_sync` direkt | Zwei-Wege-Abgleich, Konflikte, Backends |
 | Flutter-Tests (Android) | `flutter test` | Datenmodell, Format, Mobile-Logik |
 | Integrationstests (Android) | `flutter test integration_test/` | LaTeX, Markdown, Zeichnen, Text auf Linien, Autosave |
@@ -38,6 +39,16 @@ GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 WELLNOTES_LIBRARY=/tmp/wn-test \
 
 GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 WELLNOTES_LIBRARY=/tmp/wn-test \
   python3 tests/harness.py tests/ui_features.py
+
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 WELLNOTES_LIBRARY=/tmp/wn-test \
+  python3 tests/harness.py tests/ui_formula.py
+
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 WELLNOTES_LIBRARY=/tmp/wn-test \
+  python3 tests/harness.py tests/ui_ideas.py   # Seitenleiste, MD, Lernkarten, Web-Link, Whiteboard, .wellnotes
+
+# Ohne Anzeige: Kern-Tests
+python3 tests/test_core.py
+python3 tests/test_ideas.py   # Schrift-Ersteller, Lernkarten-KI, .wellnotes, Office-Import
 ```
 
 ### Exit-Code
