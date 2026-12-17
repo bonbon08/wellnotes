@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.6.0 – 2026-12-17
 
 - **Seitenleisten-Bedienung** (alternativ, umschaltbar): Werkzeuge in einer Spalte links – oben Bibliothek und Exportieren, darunter Stift/Radierer/Textmarker, Text/Bild/Lasso, Formen/Formel/Mikrofon, dann die Einstellungen des gewählten Werkzeugs; unten geteilte Ansicht, „MD“ und „nach oben schieben“ (zurück zur Leiste oben). Seitenübersicht, Menü und Fensterknöpfe schweben oben rechts über der Seite. Umschalten im Menü (☰ → Werkzeuge in der Seitenleiste), mit dem Knopf rechts in der Werkzeugleiste oder unter Einstellungen → Bedienung.
 - **Markdown-Notizen („MD“)**: Zu jedem Heft gibt es Notizen in Markdown (Strg+Umschalt+M). „Aus Heft“ übernimmt getippten und erkannten Text, „Als Seiten“ setzt die Notizen mit Formeln als neue Seiten.

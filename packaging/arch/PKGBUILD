@@ -1,6 +1,6 @@
 # Maintainer: Jan Schmitt <mail at jan-schmitt dot eu>
 pkgname=wellnotes
-pkgver=0.4.1
+pkgver=0.6.0
 pkgrel=1
 pkgdesc="Handwritten notes for Linux (GTK 4) – compatible with .goodnotes files, Markdown/Obsidian import, Nextcloud/Google Drive sync"
 arch=('any')
@@ -11,7 +11,13 @@ makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel
 optdepends=('python-matplotlib: LaTeX formulas in Markdown notes'
             'libsecret: store sync passwords in the system keyring'
             'gnome-online-accounts: Google Drive sign-in via GNOME Online Accounts'
-            'gnome-keyring: keyring backend for libsecret')
+            'gnome-keyring: keyring backend for libsecret'
+            'python-fonttools: create your own handwriting font'
+            'gst-plugins-base: record voice notes'
+            'gst-plugins-good: microphone input and video playback'
+            'ffmpeg: video preview pictures'
+            'libreoffice-fresh: import PowerPoint and other office documents'
+            'tesseract: local handwriting recognition')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('bce9c3d278437753884d0fb90b63ee6fbecbf7bf566112b6b2321991389a0520')
 
