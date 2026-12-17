@@ -1,0 +1,64 @@
+name: Release
+
+# A tag vX.Y.Z publishes version X.Y.Z – but only when every test and build passes.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  check-version:
+    name: Version prüfen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag passt zu __version__ und CHANGELOG
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          code=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' wellnotes/__init__.py)
+          [ "$tag" = "$code" ] || { echo "Tag v$tag, aber __version__ ist $code"; exit 1; }
+          grep -q "^## $tag " CHANGELOG.md || { echo "CHANGELOG.md hat keinen Abschnitt '## $tag'"; exit 1; }
+          grep -q "release version=\"$tag\"" data/io.github.wellnotes.WellNotes.metainfo.xml \
+            || { echo "metainfo.xml hat kein <release version=\"$tag\">"; exit 1; }
+
+  build:
+    needs: check-version
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  publish:
+    name: Veröffentlichen
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Release-Text aus dem CHANGELOG
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          awk -v v="$tag" '$0 ~ "^## "v" " {on=1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
+          cat >> notes.md <<'EOF'
+
+          ### Installation
+          - **Arch Linux:** `wellnotes-*.pkg.tar.zst` herunterladen und `sudo pacman -U wellnotes-*.pkg.tar.zst`, oder `packaging/arch/PKGBUILD` → `makepkg -si`
+          - **Andere Distributionen:** Wheel mit `pip install --user wellnotes-*.whl` (PyGObject, GTK 4 und libadwaita von der Distribution)
+          - **Android:** `wellnotes-android-arm64-v8a.apk` für fast alle Geräte, `universal` falls unklar
+          EOF
+          cat notes.md
+      - name: Release anlegen oder Dateien ergänzen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=$(find artifacts -type f \( -name '*.pkg.tar.zst' -o -name '*.whl' -o -name '*.tar.gz' -o -name '*.apk' \))
+          echo "$files"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" $files --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" $files --title "WellNotes ${GITHUB_REF_NAME#v}" \
+              --notes-file notes.md --verify-tag
+          fi
