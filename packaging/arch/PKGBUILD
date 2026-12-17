@@ -1,6 +1,6 @@
 # Maintainer: Jan Schmitt <mail at jan-schmitt dot eu>
 pkgname=wellnotes
-pkgver=0.6.0
+pkgver=0.6.1
 pkgrel=1
 pkgdesc="Handwritten notes for Linux (GTK 4) – compatible with .goodnotes files, Markdown/Obsidian import, Nextcloud/Google Drive sync"
 arch=('any')

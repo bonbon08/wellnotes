@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 – 2026-12-17
+
+- **Automatische Builds**: Bei jedem Push laufen auf GitHub alle Tests (auch die Oberflächentests), dazu werden das Arch-Paket, das Python-Paket und die Android-APKs gebaut. Ein Versions-Tag veröffentlicht das Release mit allen Dateien, aber nur, wenn alles erfolgreich war.
+- **Arch-Paket direkt im Release** (`wellnotes-*.pkg.tar.zst`, mit `sudo pacman -U` installierbar).
+- Android: baut wieder mit aktuellem Flutter (Android-Gradle-Plugin 9.1.1, Gradle 9.5).
+- Neue Skripte: `scripts/run-tests.sh` (alle Tests), `scripts/build-arch.sh` (natives Arch-Paket aus dem aktuellen Stand), `scripts/publish-arch.sh` (Testversion ins eigene Paket-Repo).
+
 ## 0.6.0 – 2026-12-17
 
 - **Seitenleisten-Bedienung** (alternativ, umschaltbar): Werkzeuge in einer Spalte links – oben Bibliothek und Exportieren, darunter Stift/Radierer/Textmarker, Text/Bild/Lasso, Formen/Formel/Mikrofon, dann die Einstellungen des gewählten Werkzeugs; unten geteilte Ansicht, „MD“ und „nach oben schieben“ (zurück zur Leiste oben). Seitenübersicht, Menü und Fensterknöpfe schweben oben rechts über der Seite. Umschalten im Menü (☰ → Werkzeuge in der Seitenleiste), mit dem Knopf rechts in der Werkzeugleiste oder unter Einstellungen → Bedienung.
